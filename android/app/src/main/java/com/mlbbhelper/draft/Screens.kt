@@ -323,6 +323,11 @@ class TeachScreen(
         pickerBox.addView(picker!!.view, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
         val snap = Recognition.analyze(bmp, slots, matcher)
+        val unknownRows = ArrayList<Pair<SlotResult, TextView>>()
+        if (snap.unknown > 0) slotList.addView(ctx.smallButton("Все нераспознанные — пусто") {
+            unknownRows.toList().forEach { (r, tv) -> current = r; currentLabel = tv; picked(HeroMatcher.EMPTY) }
+            unknownRows.clear()
+        })
         val counters = HashMap<SlotType, Int>()
         snap.results.map { r ->
             val n = (counters[r.slot.type] ?: 0) + 1; counters[r.slot.type] = n
@@ -335,8 +340,10 @@ class TeachScreen(
                 setPadding(0, ctx.dp(3f), 0, ctx.dp(3f))
                 addView(ImageView(ctx).apply { setImageBitmap(r.crop) }, LinearLayout.LayoutParams(ctx.dp(48f), ctx.dp(48f)))
                 addView(tv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                addView(ctx.smallButton("Пусто") { current = r; currentLabel = tv; picked(HeroMatcher.EMPTY); unknownRows.removeAll { it.first === r } })
                 addView(ctx.smallButton("Указать") { current = r; currentLabel = tv; showPicker("$name — какой это герой?") })
             }
+            if (r.label == null) unknownRows.add(r to tv)
             slotList.addView(row)
         }
     }
@@ -377,24 +384,28 @@ class ManualPickScreen(
 ) {
     private val st = DraftMemory.load(ctx)
     private val enemies = ArrayList(st.enemies.take(5))
+    private val allies = ArrayList(st.allies.take(5))
     private var me: String? = st.me
-    private var pickingMe = false
+    private var target = "enemy"   // enemy / ally / me
+    private val pickingMe get() = target == "me"
     private val status = ctx.label("", 13f)
     private lateinit var modeEnemy: Button
+    private lateinit var modeAlly: Button
     private lateinit var modeMe: Button
     private val picker = HeroPicker(ctx, meta, withEmpty = false,
-        isSelected = { if (pickingMe) it == me else it in enemies }) { toggle(it) }
+        isSelected = { when (target) { "me" -> it == me; "ally" -> it in allies; else -> it in enemies } }) { toggle(it) }
 
     val view: View = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(ctx.dp(12f), ctx.dp(8f), ctx.dp(12f), ctx.dp(8f))
         background = ctx.card()
-        modeEnemy = ctx.smallButton("🔴 Враги") { pickingMe = false; refresh() }
-        modeMe = ctx.smallButton("🙂 Мой герой") { pickingMe = true; refresh() }
+        modeEnemy = ctx.smallButton("🔴 Враги") { target = "enemy"; refresh() }
+        modeAlly = ctx.smallButton("🔵 Союзники") { target = "ally"; refresh() }
+        modeMe = ctx.smallButton("🙂 Мой герой") { target = "me"; refresh() }
         val top = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            addView(modeEnemy); addView(modeMe)
-            addView(ctx.smallButton("Очистить") { enemies.clear(); me = null; refresh() })
+            addView(modeEnemy); addView(modeAlly); addView(modeMe)
+            addView(ctx.smallButton("Очистить") { enemies.clear(); allies.clear(); me = null; refresh() })
             addView(ctx.smallButton("Отмена") { onClose(false) })
             addView(ctx.smallButton("Готово") { save() })
         }
@@ -405,29 +416,40 @@ class ManualPickScreen(
     }
 
     private fun refresh() {
-        val e = if (enemies.isEmpty()) "—" else enemies.joinToString(", ") { meta.name(it) }
-        status.text = "Враги (${enemies.size}/5): $e\nМой герой: ${me?.let { meta.name(it) } ?: "—"}   •   " +
-                if (pickingMe) "выбираете СВОЕГО героя" else "выбираете ВРАГОВ"
-        modeEnemy.alpha = if (pickingMe) 0.5f else 1f
-        modeMe.alpha = if (pickingMe) 1f else 0.5f
+        fun names(l: List<String>) = if (l.isEmpty()) "—" else l.joinToString(", ") { meta.name(it) }
+        status.text = "Враги (${enemies.size}/5): ${names(enemies)}\nСоюзники (${allies.size}/5): ${names(allies)}\n" +
+                "Мой герой: ${me?.let { meta.name(it) } ?: "—"}   •   выбираете " +
+                when (target) { "me" -> "СВОЕГО героя"; "ally" -> "СОЮЗНИКОВ"; else -> "ВРАГОВ" }
+        modeEnemy.alpha = if (target == "enemy") 1f else 0.5f
+        modeAlly.alpha = if (target == "ally") 1f else 0.5f
+        modeMe.alpha = if (target == "me") 1f else 0.5f
         picker.fill()
     }
 
     private fun toggle(slug: String) {
-        if (pickingMe) {
-            me = if (me == slug) null else slug
-            enemies.remove(slug)
-        } else {
-            if (slug in enemies) enemies.remove(slug)
-            else if (enemies.size < 5) { enemies.add(slug); if (me == slug) me = null }
-            else Toast.makeText(ctx, "Уже выбрано 5 врагов", Toast.LENGTH_SHORT).show()
+        when (target) {
+            "me" -> {
+                me = if (me == slug) null else slug
+                enemies.remove(slug)
+                me?.let { if (it !in allies && allies.size < 5) allies.add(it) }
+            }
+            "ally" -> {
+                if (slug in allies) { allies.remove(slug); if (me == slug) me = null }
+                else if (allies.size < 5) { allies.add(slug); enemies.remove(slug) }
+                else Toast.makeText(ctx, "Уже выбрано 5 союзников", Toast.LENGTH_SHORT).show()
+            }
+            else -> {
+                if (slug in enemies) enemies.remove(slug)
+                else if (enemies.size < 5) { enemies.add(slug); allies.remove(slug); if (me == slug) me = null }
+                else Toast.makeText(ctx, "Уже выбрано 5 врагов", Toast.LENGTH_SHORT).show()
+            }
         }
         refresh()
     }
 
     private fun save() {
-        if (enemies.isEmpty()) { Toast.makeText(ctx, "Выберите хотя бы одного врага", Toast.LENGTH_SHORT).show(); return }
-        DraftMemory.saveDraft(ctx, listOfNotNull(me), enemies.toList(), emptyList())
+        if (enemies.isEmpty() && allies.isEmpty()) { Toast.makeText(ctx, "Выберите хотя бы одного героя", Toast.LENGTH_SHORT).show(); return }
+        DraftMemory.saveDraft(ctx, allies.toList(), enemies.toList(), st.bans)
         DraftMemory.setMe(ctx, me)
         onClose(true)
     }

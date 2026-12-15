@@ -15,6 +15,7 @@ object DraftAdvisor {
         val synergy: List<Pair<String, Double>>,    // с кем из союзников хорошо
         val badWith: List<Pair<String, Double>>,    // с кем из союзников плохо
         val fillsRole: String?,
+        val risk: List<Pair<String, Double>>,       // кто из ещё не взятых героев его контрит
     )
 
     val ROLE_RU = mapOf(
@@ -47,6 +48,8 @@ object DraftAdvisor {
     fun picks(meta: Meta, allies: List<String>, enemies: List<String>, bans: List<String>, n: Int = 3): List<Pick> {
         val taken = (allies + enemies + bans).toSet()
         val missing = missingRoles(meta, allies)
+        // Сколько врагов ещё будут выбирать: чем больше, тем важнее, чтобы героя было трудно законтрить
+        val remaining = (5 - enemies.size).coerceIn(0, 5)
         return meta.heroes.values.asSequence()
             .filter { it.slug !in taken }
             .map { h ->
@@ -55,12 +58,17 @@ object DraftAdvisor {
                 val syn = allies.map { it to synergy(meta, h.slug, it) }.filter { it.second > 0 }
                 val bad = allies.map { it to antiSynergy(meta, h.slug, it) }.filter { it.second > 0 }
                 val role = h.roles.firstOrNull { it in missing }
-                // контрпик — главный вес, совместимость — вдвое меньше
+                // Кто из ещё доступных героев контрит кандидата (враги могут его взять позже)
+                val risk = if (remaining == 0) emptyList() else
+                    h.counters.filter { it.slug !in taken && it.edge >= 1.5 }
+                        .sortedByDescending { it.edge }.take(3).map { it.slug to it.edge }
+                val riskScore = if (risk.isEmpty()) 0.0 else risk.sumOf { it.second } / 3.0 * remaining / 5.0
+                // контрпик — главный вес, совместимость — вдвое меньше, риск быть законтренным — при раннем пике
                 val score = win.sumOf { it.second } - lose +
                         0.5 * (syn.sumOf { it.second } - bad.sumOf { it.second }) +
-                        0.3 * (h.winRate - 50.0) + (if (role != null) 1.5 else 0.0)
+                        0.3 * (h.winRate - 50.0) + (if (role != null) 1.5 else 0.0) - 0.8 * riskScore
                 Pick(h.slug, score, win.sortedByDescending { it.second },
-                    syn.sortedByDescending { it.second }, bad.sortedByDescending { it.second }, role)
+                    syn.sortedByDescending { it.second }, bad.sortedByDescending { it.second }, role, risk)
             }
             .sortedByDescending { it.score }
             .take(n)
@@ -98,7 +106,7 @@ object DraftAdvisor {
         val sb = StringBuilder()
         fun names(l: List<String>) = if (l.isEmpty()) "—" else l.joinToString(", ") { meta.name(it) }
 
-        sb.append("🔴 Враги: ").append(names(enemies)).append('\n')
+        sb.append("🔴 Враги (${enemies.size}/5): ").append(names(enemies)).append('\n')
         sb.append("🔵 Свои: ").append(names(allies)).append('\n')
         if (bans.isNotEmpty()) sb.append("⛔ Баны: ").append(names(bans)).append('\n')
         sb.append('\n')
@@ -106,7 +114,11 @@ object DraftAdvisor {
         // 1. Контрпик
         val p = picks(meta, allies, enemies, bans)
         if (p.isNotEmpty()) {
-            sb.append(if (enemies.isEmpty()) "✅ Сильные герои меты:\n" else "✅ Контрпик — бери:\n")
+            sb.append(when {
+                enemies.isEmpty() -> "✅ Враги ещё не выбрали — надёжные пики:\n"
+                enemies.size < 5 -> "✅ Контрпик — бери (с учётом, что ещё выберут ${5 - enemies.size}):\n"
+                else -> "✅ Контрпик — бери:\n"
+            })
             p.forEach { pick ->
                 sb.append("• ").append(meta.name(pick.slug))
                 val parts = ArrayList<String>()
@@ -117,6 +129,8 @@ object DraftAdvisor {
                 if (pick.badWith.isNotEmpty())
                     parts.add("⚠ плохо с ${meta.name(pick.badWith[0].first)}")
                 pick.fillsRole?.let { parts.add("нужен ${ROLE_RU[it] ?: it}") }
+                if (pick.risk.isNotEmpty() && pick.risk[0].second >= 3.0)
+                    parts.add("⚠ берегись: " + pick.risk.take(2).joinToString(", ") { meta.name(it.first) })
                 if (parts.isNotEmpty()) sb.append(" — ").append(parts.joinToString("; "))
                 sb.append('\n')
             }

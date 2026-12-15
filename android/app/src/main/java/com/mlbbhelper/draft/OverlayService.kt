@@ -283,12 +283,32 @@ class OverlayService : Service() {
         sourceRow()
     }
 
-    private fun openManualPick() {
+    private fun openManualPick(forDraft: Boolean = false) {
         val meta = MetaRepository.load(this) ?: return
-        openScreen(ManualPickScreen(themed(), meta) { saved ->
+        openScreen(ManualPickScreen(themed(), meta) { _ ->
             closeScreen()
-            mode = "items"; showItems()
+            if (forDraft) showDraftFromMemory() else { mode = "items"; showItems() }
         }.view, focusable = true, full = false)
+    }
+
+    /** Советы драфта по сохранённым (в т. ч. исправленным вручную) героям. */
+    private fun showDraftFromMemory() {
+        mode = "draft"
+        chips?.removeAllViews()
+        val meta = MetaRepository.load(this) ?: return
+        val st = DraftMemory.load(this)
+        showText(DraftAdvisor.text(meta, st.allies, st.enemies, st.bans), 0)
+        draftFixRow()
+    }
+
+    private fun draftFixRow() {
+        val box = chips ?: return
+        box.addView(android.widget.HorizontalScrollView(this).apply {
+            addView(LinearLayout(this@OverlayService).apply {
+                orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(6f), 0, 0)
+                addView(smallButton("✍ Поправить вручную") { openManualPick(forDraft = true) })
+            })
+        })
     }
 
     private fun calibrateScoreboard() {
@@ -354,7 +374,7 @@ class OverlayService : Service() {
             worker.execute {
                 Recognition.saveLast(this, bmp)
                 val msg = buildAdvice(bmp, slots)
-                main.post { showText(msg.first, msg.second) }
+                main.post { chips?.removeAllViews(); showText(msg.first, msg.second); draftFixRow() }
             }
         }
     }
@@ -368,7 +388,7 @@ class OverlayService : Service() {
                 main.post { if (bubble != null) { mode = "items"; showItems(note.first, note.second) } }
             } else {
                 val msg = buildAdvice(bmp, SlotLayout.load(this))
-                main.post { if (bubble != null) { mode = "draft"; teachProfile = SlotLayout.DRAFT; chips?.removeAllViews(); showText(msg.first, msg.second) } }
+                main.post { if (bubble != null) { mode = "draft"; teachProfile = SlotLayout.DRAFT; chips?.removeAllViews(); showText(msg.first, msg.second); draftFixRow() } }
             }
         }
     }
