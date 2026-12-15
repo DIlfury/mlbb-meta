@@ -1,0 +1,367 @@
+package com.mlbbhelper.draft
+
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.Icon
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import java.util.concurrent.Executors
+import kotlin.math.abs
+
+/**
+ * Плавающая кнопка поверх игры.
+ *  • короткое нажатие — панель: «📸 Драфт» (контрпики и совместимость) и «🛡 Предметы»;
+ *  • долгое нажатие — калибровка (отметить, где на экране слоты героев);
+ *  • кнопку можно перетаскивать.
+ */
+class OverlayService : Service() {
+
+    companion object {
+        const val ACTION_START = "start"
+        const val ACTION_STOP = "stop"
+        const val ACTION_RECOMPUTE = "recompute"
+        const val EXTRA_CODE = "code"
+        const val EXTRA_DATA = "data"
+        private const val CHANNEL = "overlay"
+        private const val NOTIF_ID = 1
+        @Volatile var running = false
+    }
+
+    private val main = Handler(Looper.getMainLooper())
+    private val worker = Executors.newSingleThreadExecutor()
+    private lateinit var wm: WindowManager
+    private var capturer: ScreenCapturer? = null
+    private var matcher: HeroMatcher? = null
+    private var bubble: TextView? = null
+    private var panel: View? = null
+    private var panelText: TextView? = null
+    private var teachButton: Button? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        wm = getSystemService(WINDOW_SERVICE) as WindowManager
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> { stopSelf(); return START_NOT_STICKY }
+            ACTION_RECOMPUTE -> {
+                if (capturer == null) stopSelf() else recomputeFromLast()
+                return START_NOT_STICKY
+            }
+            ACTION_START -> start(intent)
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun start(intent: Intent) {
+        if (capturer != null) return
+        // Сначала уведомление (обязательно до получения MediaProjection на Android 10+)
+        val notification = buildNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        } else {
+            startForeground(NOTIF_ID, notification)
+        }
+        val code = intent.getIntExtra(EXTRA_CODE, 0)
+        val data: Intent? = if (Build.VERSION.SDK_INT >= 33)
+            intent.getParcelableExtra(EXTRA_DATA, Intent::class.java)
+        else @Suppress("DEPRECATION") intent.getParcelableExtra(EXTRA_DATA)
+        if (data == null) { stopSelf(); return }
+
+        val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        val projection = mpm.getMediaProjection(code, data) ?: run { stopSelf(); return }
+        capturer = ScreenCapturer(this, projection) { main.post { stopSelf() } }
+        running = true
+
+        worker.execute { matcher = HeroMatcher(this) }
+        // Автообновление данных при каждом запуске
+        worker.execute {
+            val status = MetaRepository.update(this)
+            main.post { Toast.makeText(this, status, Toast.LENGTH_SHORT).show() }
+        }
+        showBubble()
+    }
+
+    // ---------- Плавающая кнопка ----------
+
+    private fun dp(v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics).toInt()
+
+    private fun overlayParams(w: Int, h: Int) = WindowManager.LayoutParams(
+        w, h,
+        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+        PixelFormat.TRANSLUCENT
+    ).apply { gravity = Gravity.TOP or Gravity.START }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun showBubble() {
+        val size = dp(52f)
+        val v = TextView(this).apply {
+            text = "🎯"
+            textSize = 24f
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.argb(200, 20, 24, 40))
+                setStroke(dp(2f), Color.argb(220, 255, 196, 0))
+            }
+        }
+        val lp = overlayParams(size, size).apply { x = dp(8f); y = dp(80f) }
+
+        var downX = 0f; var downY = 0f; var startX = 0; var startY = 0
+        var moved = false; var longFired = false
+        val longPress = Runnable { longFired = true; startCalibration() }
+        v.setOnTouchListener { _, e ->
+            when (e.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.rawX; downY = e.rawY; startX = lp.x; startY = lp.y
+                    moved = false; longFired = false
+                    main.postDelayed(longPress, 700)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = e.rawX - downX; val dy = e.rawY - downY
+                    if (!moved && (abs(dx) > dp(8f) || abs(dy) > dp(8f))) { moved = true; main.removeCallbacks(longPress) }
+                    if (moved) { lp.x = startX + dx.toInt(); lp.y = startY + dy.toInt(); wm.updateViewLayout(v, lp) }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    main.removeCallbacks(longPress)
+                    if (!moved && !longFired && e.action == MotionEvent.ACTION_UP) togglePanel()
+                }
+            }
+            true
+        }
+        wm.addView(v, lp)
+        bubble = v
+    }
+
+    // ---------- Панель ----------
+
+    private var chips: LinearLayout? = null
+    private var mode = "draft"
+
+    private fun togglePanel() {
+        if (panel == null) createPanel()
+        if (panel?.visibility == View.VISIBLE) { panel?.visibility = View.GONE; return }
+        if (panelText?.text.isNullOrBlank()) {
+            showText("📸 Драфт — снимок экрана выбора героев и контрпики.\n🛡 Предметы — что собрать против врагов из последнего драфта.", 0)
+        }
+        panel?.visibility = View.VISIBLE
+    }
+
+    private fun showText(text: String, unknown: Int) {
+        if (panel == null) createPanel()
+        panelText?.text = text
+        teachButton?.visibility = if (mode == "draft") View.VISIBLE else View.GONE
+        teachButton?.text = if (unknown > 0) "Обучить ($unknown)" else "Исправить"
+        panel?.visibility = View.VISIBLE
+    }
+
+    private fun createPanel() {
+        val screenW = resources.displayMetrics.widthPixels
+        val screenH = resources.displayMetrics.heightPixels
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12f), dp(10f), dp(12f), dp(8f))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14f).toFloat()
+                setColor(Color.argb(225, 14, 16, 28))
+                setStroke(dp(1f), Color.argb(160, 255, 196, 0))
+            }
+        }
+        val tv = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            typeface = Typeface.DEFAULT
+        }
+        val chipBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(tv); addView(chipBox)
+        }
+        val scroll = ScrollView(this).apply { addView(content) }
+        root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        fun btn(t: String, onClick: () -> Unit) = Button(this).apply {
+            text = t; textSize = 12f; setOnClickListener { onClick() }
+        }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
+        val teach = btn("Обучить") { openTeach() }
+        row.addView(btn("📸 Драфт") { mode = "draft"; analyzeDraft() })
+        row.addView(btn("🛡 Предметы") { mode = "items"; showItems() })
+        row.addView(teach)
+        row.addView(btn("✕") { panel?.visibility = View.GONE })
+        root.addView(row)
+
+        val w = (maxOf(screenW, screenH) * 0.44f).toInt()
+        val h = (minOf(screenW, screenH) * 0.85f).toInt()
+        val lp = overlayParams(w, h).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = dp(8f)
+        }
+        root.visibility = View.GONE
+        wm.addView(root, lp)
+        panel = root; panelText = tv; teachButton = teach; chips = chipBox
+    }
+
+    /** Ряд кнопок-«чипов» с подписью: выбор своего героя или опасного врага. */
+    private fun chipRow(label: String, options: List<String>, selected: String?, meta: Meta, onPick: (String?) -> Unit) {
+        val box = chips ?: return
+        box.addView(TextView(this).apply {
+            text = label; setTextColor(Color.rgb(255, 196, 0)); textSize = 12f; setPadding(0, dp(6f), 0, 0)
+        })
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        options.forEach { slug ->
+            row.addView(Button(this).apply {
+                text = (if (slug == selected) "✓ " else "") + meta.name(slug)
+                textSize = 11f
+                setOnClickListener { onPick(if (slug == selected) null else slug) }
+            })
+        }
+        box.addView(android.widget.HorizontalScrollView(this).apply { addView(row) })
+    }
+
+    private fun showItems() {
+        val meta = MetaRepository.load(this)
+        chips?.removeAllViews()
+        if (meta == null) { showText("Нет данных. Укажите ссылку на meta.json в приложении и обновите данные.", 0); return }
+        val st = DraftMemory.load(this)
+        if (st.enemies.isEmpty()) {
+            showText("Пока не знаю врагов.\nНа экране выбора героев нажмите «📸 Драфт» — враги запомнятся на весь матч.", 0)
+            return
+        }
+        showText(ItemAdvisor.text(meta, st.me, st.enemies, st.threat), 0)
+        if (st.allies.isNotEmpty()) chipRow("Я играю за:", st.allies, st.me, meta) { DraftMemory.setMe(this, it); showItems() }
+        chipRow("Кто опасен (по таблице матча)?", st.enemies, st.threat, meta) { DraftMemory.setThreat(this, it); showItems() }
+    }
+
+    // ---------- Действия ----------
+
+    /** Прячем свои окна, ждём новый кадр без них, снимаем, возвращаем окна. */
+    private fun captureClean(onShot: (Bitmap?) -> Unit) {
+        val cap = capturer ?: return onShot(null)
+        bubble?.visibility = View.INVISIBLE
+        panel?.visibility = View.GONE
+        main.postDelayed({
+            worker.execute {
+                val bmp = cap.capture()
+                main.post { bubble?.visibility = View.VISIBLE; onShot(bmp) }
+            }
+        }, 300)
+    }
+
+    private fun analyzeDraft() {
+        chips?.removeAllViews()
+        val slots = SlotLayout.load(this)
+        if (slots.isEmpty()) {
+            showText("Сначала калибровка.\n\nОткройте драфт в игре и ДОЛГО нажмите на 🎯 — отметьте, где находятся слоты героев.", 0)
+            return
+        }
+        captureClean { bmp ->
+            if (bmp == null) { showText("Не удалось снять экран. Перезапустите помощник.", 0); return@captureClean }
+            worker.execute {
+                Recognition.saveLast(this, bmp)
+                val msg = buildAdvice(bmp, slots)
+                main.post { showText(msg.first, msg.second) }
+            }
+        }
+    }
+
+    private fun recomputeFromLast() {
+        worker.execute {
+            matcher = HeroMatcher(this) // перечитать новые эталоны
+            val bmp = Recognition.loadLast(this) ?: return@execute
+            val msg = buildAdvice(bmp, SlotLayout.load(this))
+            main.post { if (bubble != null) { mode = "draft"; chips?.removeAllViews(); showText(msg.first, msg.second) } }
+        }
+    }
+
+    /** Возвращает текст панели и число нераспознанных слотов. Вызывать в фоновом потоке. */
+    private fun buildAdvice(bmp: Bitmap, slots: List<Slot>): Pair<String, Int> {
+        val m = matcher ?: HeroMatcher(this).also { matcher = it }
+        val snap = Recognition.analyze(bmp, slots, m)
+        if (snap.allies.isNotEmpty() || snap.enemies.isNotEmpty())
+            DraftMemory.saveDraft(this, snap.allies, snap.enemies, snap.bans)
+        val meta = MetaRepository.load(this)
+            ?: return "Нет данных о контрпиках.\nУкажите ссылку на meta.json в приложении и нажмите «Обновить данные»." to snap.unknown
+        val sb = StringBuilder()
+        if (snap.unknown > 0) sb.append("❓ Не распознано слотов: ${snap.unknown} — нажмите «Обучить»\n\n")
+        sb.append(DraftAdvisor.text(meta, snap.allies, snap.enemies, snap.bans))
+        return sb.toString() to snap.unknown
+    }
+
+    private fun startCalibration() {
+        captureClean { bmp ->
+            if (bmp == null) return@captureClean
+            worker.execute {
+                Recognition.saveLast(this, bmp)
+                main.post {
+                    startActivity(Intent(this, CalibrationActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            }
+        }
+    }
+
+    private fun openTeach() {
+        panel?.visibility = View.GONE
+        startActivity(Intent(this, TeachActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    // ---------- Служебное ----------
+
+    private fun buildNotification(): Notification {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Помощник драфта", NotificationManager.IMPORTANCE_LOW))
+        val stop = PendingIntent.getService(
+            this, 0, Intent(this, OverlayService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        return Notification.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_menu_view)
+            .setContentTitle("MLBB Draft Helper работает")
+            .setContentText("Нажмите 🎯: драфт или предметы. Долгое нажатие — калибровка.")
+            .setOngoing(true)
+            .addAction(Notification.Action.Builder(
+                Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel), "Стоп", stop
+            ).build())
+            .build()
+    }
+
+    override fun onDestroy() {
+        running = false
+        main.removeCallbacksAndMessages(null)
+        bubble?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        panel?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        bubble = null; panel = null
+        capturer?.release(); capturer = null
+        worker.shutdown()
+        super.onDestroy()
+    }
+}
