@@ -15,8 +15,9 @@ import kotlin.math.sqrt
  *  1. выученные — снятые с вашего экрана через «Обучить» (так узнаются и скины);
  *  2. официальные иконки героев (IconPack) — работают сразу для стандартного облика.
  *
- * В таблице матча игра рисует поверх портрета флаг страны (левый верхний угол) и красную цифру уровня.
- * Эти места при сравнении пропускаются (маска), иначе портрет не похож ни на одну иконку.
+ * В таблице матча игра рисует поверх портрета флаг страны (левый верхний угол), а у погибших героев
+ * затемняет портрет и пишет красный таймер воскрешения. Флаг и красные цифры при сравнении
+ * пропускаются (маска), затемнение корреляция выдерживает сама.
  */
 class HeroMatcher(private val ctx: Context) {
     companion object {
@@ -137,27 +138,40 @@ class HeroMatcher(private val ctx: Context) {
         return out
     }
 
-    /** Квадрат по центру картинки с отступом [inset] и сдвигом [dx],[dy] → 24×24 RGB. */
+    /**
+     * Квадрат по центру картинки с отступом [inset] и сдвигом [dx],[dy] → 24×24 RGB.
+     * Уменьшаем усреднением по площади (как в браузере), а не выборкой точек:
+     * при грубом уменьшении теряются детали, и похожие портреты перестают совпадать.
+     */
     private fun pixels(src: Bitmap, inset: Float, dx: Float, dy: Float): FloatArray {
         val side = minOf(src.width, src.height)
-        val cut = (side * (1f - 2f * inset)).toInt().coerceAtLeast(1)
+        val cut = (side * (1f - 2f * inset)).toInt().coerceAtLeast(N)
+            .coerceAtMost(minOf(src.width, src.height))
         val left = ((src.width - cut) / 2f + side * dx).toInt().coerceIn(0, src.width - cut)
         val top = ((src.height - cut) / 2f + side * dy).toInt().coerceIn(0, src.height - cut)
-        val part = Bitmap.createBitmap(src, left, top, cut, cut)
-        val small = Bitmap.createScaledBitmap(part, N, N, true)
-        val px = IntArray(P)
-        small.getPixels(px, 0, N, 0, 0, N, N)
+        val px = IntArray(cut * cut)
+        src.getPixels(px, 0, cut, left, top, cut, cut)
         val f = FloatArray(P * 3)
-        for (i in 0 until P) {
-            val p = px[i]
-            f[i * 3] = ((p shr 16) and 0xFF).toFloat()
-            f[i * 3 + 1] = ((p shr 8) and 0xFF).toFloat()
-            f[i * 3 + 2] = (p and 0xFF).toFloat()
+        for (oy in 0 until N) {
+            val y0 = oy * cut / N; val y1 = maxOf(y0 + 1, (oy + 1) * cut / N)
+            for (ox in 0 until N) {
+                val x0 = ox * cut / N; val x1 = maxOf(x0 + 1, (ox + 1) * cut / N)
+                var r = 0L; var g = 0L; var b = 0L; var n = 0
+                for (y in y0 until y1) {
+                    val row = y * cut
+                    for (x in x0 until x1) {
+                        val p = px[row + x]
+                        r += (p shr 16) and 0xFF; g += (p shr 8) and 0xFF; b += p and 0xFF; n++
+                    }
+                }
+                val k = (oy * N + ox) * 3
+                f[k] = r.toFloat() / n; f[k + 1] = g.toFloat() / n; f[k + 2] = b.toFloat() / n
+            }
         }
         return f
     }
 
-    /** Какие точки сравнивать. В таблице матча убираем угол с флагом и красную цифру уровня. */
+    /** Какие точки сравнивать. В таблице матча убираем угол с флагом и красные цифры таймера. */
     private fun mask(px: FloatArray, board: Boolean): BooleanArray {
         val m = BooleanArray(P) { true }
         if (!board) return m
