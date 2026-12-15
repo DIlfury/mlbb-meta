@@ -9,75 +9,93 @@ import kotlin.math.sqrt
 
 /**
  * Распознавание иконок героев без интернета и без внешних библиотек.
- * Картинка сводится к 24×24 и сравнивается нормированной корреляцией (1.0 — полное совпадение).
+ * Картинка сводится к 24×24 (RGB) и сравнивается нормированной корреляцией (1.0 — полное совпадение).
  *
- * Два источника эталонов:
- *  1. выученные — снятые с вашего экрана через «Обучить» (точные, порог 0.80; так узнаются и скины);
- *  2. официальные иконки героев (IconPack) — работают сразу, но только для стандартного облика.
+ * Эталоны:
+ *  1. выученные — снятые с вашего экрана через «Обучить» (так узнаются и скины);
+ *  2. официальные иконки героев (IconPack) — работают сразу для стандартного облика.
+ *
+ * В таблице матча игра рисует поверх портрета флаг страны (левый верхний угол) и красную цифру уровня.
+ * Эти места при сравнении пропускаются (маска), иначе портрет не похож ни на одну иконку.
  */
 class HeroMatcher(private val ctx: Context) {
     companion object {
         const val EMPTY = "_empty"
         private const val N = 24
-        const val THRESHOLD = 0.80f
-        private const val BASE_THRESHOLD = 0.60f
-        private const val BASE_MARGIN = 0.04f
-        private val SLOT_INSETS = floatArrayOf(0.1f, 0.0f, 0.2f)
+        private const val P = N * N
+        private const val LEARNED_THRESHOLD = 0.80f
+        private const val BASE_THRESHOLD = 0.65f
+        private const val BASE_MARGIN = 0.05f
+        // варианты кадрирования слота: отступ и сдвиг (доли стороны)
+        private val SLOT_VARIANTS = listOf(
+            Triple(0.10f, 0f, 0f), Triple(0f, 0f, 0f), Triple(0.18f, 0f, 0f),
+            Triple(0.08f, 0.05f, 0f), Triple(0.08f, 0f, 0.05f), Triple(0.08f, -0.04f, 0f),
+            Triple(0.08f, 0.05f, 0.05f), Triple(0.08f, 0f, -0.04f), Triple(0.04f, 0f, 0f),
+        )
     }
 
-    private class Template(val label: String, val f: FloatArray)
+    private class Tpl(val label: String, val px: FloatArray, val kind: String)
 
     private val dir = File(ctx.filesDir, "templates").apply { mkdirs() }
-    private val templates = ArrayList<Template>()
-    private val base = ArrayList<Template>()
+    private val learned = ArrayList<Tpl>()
+    private val base = ArrayList<Tpl>()
 
     init {
         dir.listFiles()?.forEach { file ->
             val label = file.name.substringBefore("__")
-            BitmapFactory.decodeFile(file.absolutePath)?.let { templates.add(Template(label, feature(it, 0.1f))) }
+            BitmapFactory.decodeFile(file.absolutePath)?.let { learned.add(Tpl(label, pixels(it, 0.10f, 0f, 0f), "learned")) }
         }
         IconPack.dir(ctx).listFiles()?.forEach { file ->
             val slug = file.name.substringBefore("__")
             val kind = file.name.substringAfter("__").substringBefore(".")
             val bmp = BitmapFactory.decodeFile(file.absolutePath) ?: return@forEach
-            for (variant in iconVariants(bmp, kind)) base.add(Template(slug, variant))
+            for (px in iconVariants(bmp, kind)) base.add(Tpl(slug, px, kind))
         }
     }
 
-    val templateCount get() = templates.size
+    val templateCount get() = learned.size
     val iconCount get() = base.size
-    fun knownHeroes(): Set<String> = templates.map { it.label }.filter { it != EMPTY }.toSet()
+    fun knownHeroes(): Set<String> = learned.map { it.label }.filter { it != EMPTY }.toSet()
 
     data class Match(val label: String?, val score: Float)
 
-    private fun slotFeatures(icon: Bitmap) = SLOT_INSETS.map { feature(icon, it) }
+    private class SlotView(val px: FloatArray, val mask: BooleanArray)
 
-    private fun bestPerLabel(fs: List<FloatArray>, pool: List<Template>): HashMap<String, Float> {
+    private fun slotViews(icon: Bitmap, board: Boolean) = SLOT_VARIANTS.map { (inset, dx, dy) ->
+        val px = pixels(icon, inset, dx, dy)
+        SlotView(px, mask(px, board))
+    }
+
+    /** Лучшее совпадение для каждого героя. */
+    private fun bestPerLabel(views: List<SlotView>, pool: List<Tpl>, board: Boolean): HashMap<String, Float> {
         val best = HashMap<String, Float>()
         for (t in pool) {
+            // в таблице матча — только иконки-лица (square/head), портреты в полный рост не подходят
+            if (board && t.kind == "half") continue
             var m = -2f
-            for (f in fs) { val s = ncc(f, t.f); if (s > m) m = s }
+            for (v in views) { val s = ncc(v.px, t.px, v.mask); if (s > m) m = s }
             if (m > (best[t.label] ?: -2f)) best[t.label] = m
         }
         return best
     }
 
-    fun match(icon: Bitmap): Match {
-        val f = feature(icon, 0.1f)
-        if (f.all { it == 0f }) return Match(EMPTY, 1f) // однотонный квадрат — пустой слот
+    fun match(icon: Bitmap, board: Boolean = false): Match {
+        val center = pixels(icon, 0.10f, 0f, 0f)
+        if (isBlank(center)) return Match(EMPTY, 1f) // однотонный квадрат — пустой слот
 
-        // 1. Выученные эталоны
-        var bestLearned: Template? = null
+        // 1. Выученные эталоны (сняты с того же экрана — сравниваем без сдвигов)
+        val cMask = mask(center, board)
+        var bestLabel: String? = null
         var bestScore = -2f
-        for (t in templates) {
-            val s = ncc(f, t.f)
-            if (s > bestScore) { bestScore = s; bestLearned = t }
+        for (t in learned) {
+            val s = ncc(center, t.px, cMask)
+            if (s > bestScore) { bestScore = s; bestLabel = t.label }
         }
-        if (bestLearned != null && bestScore >= THRESHOLD) return Match(bestLearned.label, bestScore)
+        if (bestLabel != null && bestScore >= LEARNED_THRESHOLD) return Match(bestLabel, bestScore)
 
         // 2. Официальные иконки: нужен уверенный отрыв от второго по похожести героя
         if (base.isNotEmpty()) {
-            val ranked = bestPerLabel(slotFeatures(icon), base).entries.sortedByDescending { it.value }
+            val ranked = bestPerLabel(slotViews(icon, board), base, board).entries.sortedByDescending { it.value }
             val first = ranked.getOrNull(0)
             val second = ranked.getOrNull(1)?.value ?: -1f
             if (first != null && first.value >= BASE_THRESHOLD && first.value - second >= BASE_MARGIN)
@@ -87,10 +105,10 @@ class HeroMatcher(private val ctx: Context) {
     }
 
     /** Самые похожие герои — подсказки для быстрого обучения. */
-    fun suggest(icon: Bitmap, n: Int = 4): List<String> {
-        val fs = slotFeatures(icon)
-        val scores = bestPerLabel(fs, base)
-        bestPerLabel(fs, templates).forEach { (k, v) -> if (v > (scores[k] ?: -2f)) scores[k] = v }
+    fun suggest(icon: Bitmap, board: Boolean = false, n: Int = 4): List<String> {
+        val views = slotViews(icon, board).take(3) // быстрее: подсказки не обязаны быть точными
+        val scores = bestPerLabel(views, base, board)
+        bestPerLabel(views.take(1), learned, board).forEach { (k, v) -> if (v > (scores[k] ?: -2f)) scores[k] = v }
         return scores.entries.filter { it.key != EMPTY }.sortedByDescending { it.value }.take(n).map { it.key }
     }
 
@@ -98,60 +116,91 @@ class HeroMatcher(private val ctx: Context) {
         val safe = label.replace(Regex("[^a-zA-Z0-9_-]"), "_")
         val file = File(dir, "${safe}__${System.currentTimeMillis()}.png")
         FileOutputStream(file).use { icon.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        templates.add(Template(safe, feature(icon, 0.1f)))
+        learned.add(Tpl(safe, pixels(icon, 0.10f, 0f, 0f), "learned"))
     }
 
     fun clearAll() {
         dir.listFiles()?.forEach { it.delete() }
-        templates.clear()
+        learned.clear()
     }
+
+    // ------------------------------------------------------------ обработка картинок
 
     /** Варианты кадрирования официальной иконки, чтобы совпасть с квадратом слота. */
     private fun iconVariants(bmp: Bitmap, kind: String): List<FloatArray> {
-        val w = bmp.width; val h = bmp.height
-        val side = minOf(w, h)
-        val out = ArrayList<FloatArray>()
-        // центральный квадрат
-        val center = Bitmap.createBitmap(bmp, (w - side) / 2, (h - side) / 2, side, side)
-        out.add(feature(center, 0.0f)); out.add(feature(center, 0.12f)); out.add(feature(center, 0.22f))
-        if (kind == "half" && h > w) {
-            // портрет: ещё и верхний квадрат (лицо)
-            val top = Bitmap.createBitmap(bmp, 0, 0, side, side)
-            out.add(feature(top, 0.0f)); out.add(feature(top, 0.15f))
+        val out = arrayListOf(pixels(bmp, 0f, 0f, 0f), pixels(bmp, 0.10f, 0f, 0f), pixels(bmp, 0.20f, 0f, 0f))
+        if (kind == "half" && bmp.height > bmp.width) {
+            // портрет: ещё и верхняя часть (лицо)
+            val top = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.width)
+            out.add(pixels(top, 0f, 0f, 0f)); out.add(pixels(top, 0.15f, 0f, 0f))
         }
         return out
     }
 
-    private fun feature(src: Bitmap, insetFrac: Float): FloatArray {
-        val inset = (src.width * insetFrac).toInt()
-        val insetY = (src.height * insetFrac).toInt()
-        val inner = Bitmap.createBitmap(
-            src, inset, insetY,
-            (src.width - 2 * inset).coerceAtLeast(1), (src.height - 2 * insetY).coerceAtLeast(1)
-        )
-        val small = Bitmap.createScaledBitmap(inner, N, N, true)
-        val px = IntArray(N * N)
+    /** Квадрат по центру картинки с отступом [inset] и сдвигом [dx],[dy] → 24×24 RGB. */
+    private fun pixels(src: Bitmap, inset: Float, dx: Float, dy: Float): FloatArray {
+        val side = minOf(src.width, src.height)
+        val cut = (side * (1f - 2f * inset)).toInt().coerceAtLeast(1)
+        val left = ((src.width - cut) / 2f + side * dx).toInt().coerceIn(0, src.width - cut)
+        val top = ((src.height - cut) / 2f + side * dy).toInt().coerceIn(0, src.height - cut)
+        val part = Bitmap.createBitmap(src, left, top, cut, cut)
+        val small = Bitmap.createScaledBitmap(part, N, N, true)
+        val px = IntArray(P)
         small.getPixels(px, 0, N, 0, 0, N, N)
-        val f = FloatArray(N * N * 3)
-        for (i in px.indices) {
+        val f = FloatArray(P * 3)
+        for (i in 0 until P) {
             val p = px[i]
             f[i * 3] = ((p shr 16) and 0xFF).toFloat()
             f[i * 3 + 1] = ((p shr 8) and 0xFF).toFloat()
             f[i * 3 + 2] = (p and 0xFF).toFloat()
         }
-        // нормировка: среднее 0, длина 1 — устойчиво к яркости и затемнению
-        val mean = f.average().toFloat()
-        var norm = 0f
-        for (i in f.indices) { f[i] -= mean; norm += f[i] * f[i] }
-        norm = sqrt(norm)
-        if (norm / sqrt(f.size.toFloat()) < 4f) { f.fill(0f); return f } // почти однотонная картинка
-        for (i in f.indices) f[i] /= norm
         return f
     }
 
-    private fun ncc(a: FloatArray, b: FloatArray): Float {
-        var s = 0f
-        for (i in a.indices) s += a[i] * b[i]
-        return s
+    /** Какие точки сравнивать. В таблице матча убираем угол с флагом и красную цифру уровня. */
+    private fun mask(px: FloatArray, board: Boolean): BooleanArray {
+        val m = BooleanArray(P) { true }
+        if (!board) return m
+        for (y in 0 until N) for (x in 0 until N) {
+            val k = y * N + x
+            if (x < N * 0.4f && y < N * 0.33f) m[k] = false
+            val r = px[k * 3]; val g = px[k * 3 + 1]; val b = px[k * 3 + 2]
+            if (r > 110f && r > g * 1.8f && r > b * 1.8f) m[k] = false
+        }
+        // расширяем красное на 1 точку — захватываем тёмную обводку цифр
+        val out = m.copyOf()
+        for (y in 0 until N) for (x in 0 until N) if (!m[y * N + x]) {
+            for (a in -1..1) for (b in -1..1) {
+                val yy = y + a; val xx = x + b
+                if (yy in 0 until N && xx in 0 until N) out[yy * N + xx] = false
+            }
+        }
+        return out
+    }
+
+    private fun isBlank(px: FloatArray): Boolean {
+        val mean = px.average()
+        var v = 0.0
+        for (p in px) v += (p - mean) * (p - mean)
+        return sqrt(v / px.size) < 4.0
+    }
+
+    /** Нормированная корреляция по отмеченным маской точкам. */
+    private fun ncc(a: FloatArray, b: FloatArray, m: BooleanArray): Float {
+        var n = 0; var sa = 0.0; var sb = 0.0; var saa = 0.0; var sbb = 0.0; var sab = 0.0
+        for (k in 0 until P) {
+            if (!m[k]) continue
+            val i = k * 3
+            for (c in 0..2) {
+                val x = a[i + c].toDouble(); val y = b[i + c].toDouble()
+                sa += x; sb += y; saa += x * x; sbb += y * y; sab += x * y
+            }
+            n += 3
+        }
+        if (n < 30) return -1f
+        val va = saa - sa * sa / n
+        val vb = sbb - sb * sb / n
+        if (va <= 1e-6 || vb <= 1e-6) return -1f
+        return ((sab - sa * sb / n) / sqrt(va * vb)).toFloat()
     }
 }

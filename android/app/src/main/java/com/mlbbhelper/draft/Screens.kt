@@ -322,7 +322,8 @@ class TeachScreen(
         pickerBox.addView(ctx.smallButton("← Назад к слотам") { showList() })
         pickerBox.addView(picker!!.view, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        val snap = Recognition.analyze(bmp, slots, matcher)
+        val board = profile == SlotLayout.SCOREBOARD
+        val snap = Recognition.analyze(bmp, slots, matcher, board)
         val unknownRows = ArrayList<Pair<SlotResult, TextView>>()
         if (snap.unknown > 0) slotList.addView(ctx.smallButton("Все нераспознанные — пусто") {
             unknownRows.toList().forEach { (r, tv) -> current = r; currentLabel = tv; picked(HeroMatcher.EMPTY) }
@@ -346,7 +347,7 @@ class TeachScreen(
             if (r.label == null) unknownRows.add(r to tv)
             slotList.addView(row)
             // Подсказки: самые похожие герои — выбор в одно касание
-            val hints = matcher.suggest(r.crop).filter { it != r.label }
+            val hints = matcher.suggest(r.crop, board).filter { it != r.label }
             if (hints.isNotEmpty()) {
                 val hintRow = LinearLayout(ctx).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL

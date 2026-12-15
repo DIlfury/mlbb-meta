@@ -30,10 +30,10 @@ object Recognition {
     fun loadLast(ctx: Context): Bitmap? =
         lastFile(ctx).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.absolutePath) }
 
-    fun analyze(bmp: Bitmap, slots: List<Slot>, matcher: HeroMatcher): DraftSnapshot =
+    fun analyze(bmp: Bitmap, slots: List<Slot>, matcher: HeroMatcher, board: Boolean = false): DraftSnapshot =
         DraftSnapshot(slots.map { s ->
             val crop = s.crop(bmp)
-            val m = matcher.match(crop)
+            val m = matcher.match(crop, board)
             SlotResult(s, crop, m.label, m.score)
         })
 }

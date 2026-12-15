@@ -349,7 +349,7 @@ class OverlayService : Service() {
     /** Распознаёт таблицу, сохраняет команды. Возвращает пометку для панели и число нераспознанных. */
     private fun applyScoreboard(bmp: Bitmap, slots: List<Slot>): Pair<String, Int> {
         val m = matcher ?: HeroMatcher(this).also { matcher = it }
-        val snap = Recognition.analyze(bmp, slots, m)
+        val snap = Recognition.analyze(bmp, slots, m, board = true)
         if (snap.enemies.isNotEmpty()) DraftMemory.saveDraft(this, snap.allies, snap.enemies, emptyList())
         teachProfile = SlotLayout.SCOREBOARD
         val note = if (snap.unknown > 0)
