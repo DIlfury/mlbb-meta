@@ -101,6 +101,18 @@ def slugify(name):
     return s or "hero"
 
 
+def unwrap(url):
+    """Ссылки приходят через прокси wsrv.nl — достаём исходный адрес картинки Moonton."""
+    if not isinstance(url, str) or not url:
+        return ""
+    q = urllib.parse.urlparse(url)
+    if q.netloc.endswith("wsrv.nl"):
+        inner = urllib.parse.parse_qs(q.query).get("url")
+        if inner:
+            return inner[0]
+    return url
+
+
 def clean(lst):
     return [x for x in (lst or []) if isinstance(x, str) and x.strip()]
 
@@ -179,30 +191,34 @@ def build_meta(api, cache):
     lst = records(api.get("/api/heroes", size=300, index=1))
     if len(lst) < 100:
         raise RuntimeError(f"Слишком мало героев ({len(lst)}), meta.json не трогаю")
-    heroes, id2slug, relations = {}, {}, {}
+    heroes, id2slug, relations, list_icons = {}, {}, {}, {}
     for r in lst:
         d = r.get("data") or {}
         hid = d.get("hero_id")
-        name = ((d.get("hero") or {}).get("data") or {}).get("name")
+        hdata = (d.get("hero") or {}).get("data") or {}
+        name = hdata.get("name")
         if not isinstance(hid, int) or not name:
             continue
         slug = slugify(name)
         id2slug[hid] = slug
         relations[hid] = d.get("relation") or {}
+        list_icons[hid] = {"head": unwrap(hdata.get("head")), "half": unwrap(hdata.get("smallmap"))}
         heroes[hid] = {"slug": slug, "id": hid, "name": name, "roles": [], "lanes": [],
-                       "specialities": [], "damage": "physical",
+                       "specialities": [], "damage": "physical", "icons": {},
                        "winRate": 50.0, "banRate": 0.0, "pickRate": 0.0,
                        "counters": [], "strongAgainst": [], "partners": [], "badPartners": []}
 
     # 2. Роли и особенности — из кэша, новые герои дозапрашиваются
     for hid, h in heroes.items():
         info = cache.get(str(hid))
-        if not info:
+        if not info or "icons" not in info:
             try:
                 rec = records(api.get(f"/api/heroes/{hid}"))
                 hd = ((rec[0].get("data") or {}).get("hero") or {}).get("data") or {} if rec else {}
                 info = {"roles": clean(hd.get("sortlabel")), "specialities": clean(hd.get("speciality")),
-                        "lanes": clean(hd.get("roadsortlabel"))}
+                        "lanes": clean(hd.get("roadsortlabel")),
+                        "icons": {"square": unwrap(hd.get("squarehead")), "head": unwrap(hd.get("head")),
+                                  "half": unwrap(hd.get("smallmap"))}}
                 cache[str(hid)] = info
                 print(f"  новый герой в кэше: {h['name']} {info}")
             except Exception as e:
@@ -212,6 +228,9 @@ def build_meta(api, cache):
         h["specialities"] = info["specialities"]
         h["lanes"] = info["lanes"]
         h["damage"] = damage_type(info["roles"], info["specialities"])
+        icons = dict(list_icons.get(hid) or {})
+        icons.update({k: v for k, v in (info.get("icons") or {}).items() if v})
+        h["icons"] = {k: v for k, v in icons.items() if v}
 
     # 3. Винрейт, баны, пики
     for r in records(api.get("/api/heroes/rank", days=DAYS, rank=RANK, size=300, index=1)):

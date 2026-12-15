@@ -102,6 +102,11 @@ class T(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             update_meta.build_meta(api, {})
 
+    def test_unwrap(self):
+        u = "https://wsrv.nl/?url=https%3A%2F%2Fakmweb.youngjoygame.com%2Fweb%2Fa%2F100_x.png"
+        self.assertEqual(update_meta.unwrap(u), "https://akmweb.youngjoygame.com/web/a/100_x.png")
+        self.assertEqual(update_meta.unwrap("https://x.com/a.png"), "https://x.com/a.png")
+
     def test_damage_type(self):
         self.assertEqual(update_meta.damage_type(["Tank", "Mage"], ["Regen", "Mixed Damage"]), "mixed")
         self.assertEqual(update_meta.damage_type(["Assassin"], ["Burst", "Magic Damage"]), "magic")

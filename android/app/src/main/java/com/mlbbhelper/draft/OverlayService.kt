@@ -112,6 +112,13 @@ class OverlayService : Service() {
         worker.execute {
             val status = MetaRepository.update(this)
             main.post { Toast.makeText(this, status, Toast.LENGTH_SHORT).show() }
+            // Официальные иконки героев — один раз (дальше только новые герои)
+            MetaRepository.load(this)?.let { meta ->
+                IconPack.download(this, meta)?.let { msg ->
+                    matcher = HeroMatcher(this)
+                    main.post { Toast.makeText(this, msg, Toast.LENGTH_SHORT).show() }
+                }
+            }
         }
         showBubble()
     }
@@ -314,7 +321,7 @@ class OverlayService : Service() {
     private fun calibrateScoreboard() {
         openScreen(CalibrationScreen(themed(), SlotLayout.SCOREBOARD) { saved ->
             closeScreen()
-            if (saved) Toast.makeText(this, "Теперь «📷 Таблица» узнаёт героев из таблицы", Toast.LENGTH_LONG).show()
+            if (saved) scanScoreboard() // сразу распознаём открытую таблицу
         }.view, focusable = false, full = true)
     }
 
@@ -331,7 +338,10 @@ class OverlayService : Service() {
             worker.execute {
                 Recognition.saveLast(this, bmp)
                 val note = applyScoreboard(bmp, slots)
-                main.post { mode = "items"; showItems(note.first, note.second) }
+                main.post {
+                    mode = "items"; showItems(note.first, note.second)
+                    if (note.second > 0) openTeach() // сразу предлагаем указать нераспознанных
+                }
             }
         }
     }

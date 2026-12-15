@@ -100,6 +100,7 @@ class MainActivity : Activity() {
                 append("Калибровка драфта: ${if (slots.isEmpty()) "не сделана" else "${slots.size} слотов"}\n")
                 val board = SlotLayout.load(this@MainActivity, SlotLayout.SCOREBOARD)
                 append("Калибровка таблицы: ${if (board.isEmpty()) "не сделана" else "${board.size} слотов"}\n")
+                append("Иконок героев: ${IconPack.count(this@MainActivity)}\n")
                 append("Выучено героев: ${templates.knownHeroes().size} (эталонов ${templates.templateCount})")
             }
             runOnUiThread { status.text = s }
@@ -112,6 +113,11 @@ class MainActivity : Activity() {
         io.execute {
             val r = MetaRepository.update(this)
             runOnUiThread { Toast.makeText(this, r, Toast.LENGTH_LONG).show(); refreshStatus() }
+            MetaRepository.load(this)?.let { meta ->
+                runOnUiThread { Toast.makeText(this, "Загружаю иконки героев…", Toast.LENGTH_SHORT).show() }
+                val msg = IconPack.download(this, meta)
+                runOnUiThread { if (msg != null) Toast.makeText(this, msg, Toast.LENGTH_LONG).show(); refreshStatus() }
+            }
         }
     }
 

@@ -9,51 +9,96 @@ import kotlin.math.sqrt
 
 /**
  * Распознавание иконок героев без интернета и без внешних библиотек.
- * Каждая иконка сводится к маленькой картинке 24×24 (центральные 80%, без рамки),
- * а затем сравнивается со всеми эталонами нормированной корреляцией (1.0 — полное совпадение).
- * Эталоны пользователь создаёт сам в режиме обучения, поэтому они совпадают с его экраном.
+ * Картинка сводится к 24×24 и сравнивается нормированной корреляцией (1.0 — полное совпадение).
+ *
+ * Два источника эталонов:
+ *  1. выученные — снятые с вашего экрана через «Обучить» (точные, порог 0.80; так узнаются и скины);
+ *  2. официальные иконки героев (IconPack) — работают сразу, но только для стандартного облика.
  */
 class HeroMatcher(private val ctx: Context) {
     companion object {
         const val EMPTY = "_empty"
         private const val N = 24
         const val THRESHOLD = 0.80f
+        private const val BASE_THRESHOLD = 0.60f
+        private const val BASE_MARGIN = 0.04f
+        private val SLOT_INSETS = floatArrayOf(0.1f, 0.0f, 0.2f)
     }
 
     private class Template(val label: String, val f: FloatArray)
 
     private val dir = File(ctx.filesDir, "templates").apply { mkdirs() }
     private val templates = ArrayList<Template>()
+    private val base = ArrayList<Template>()
 
     init {
         dir.listFiles()?.forEach { file ->
             val label = file.name.substringBefore("__")
-            BitmapFactory.decodeFile(file.absolutePath)?.let { templates.add(Template(label, feature(it))) }
+            BitmapFactory.decodeFile(file.absolutePath)?.let { templates.add(Template(label, feature(it, 0.1f))) }
+        }
+        IconPack.dir(ctx).listFiles()?.forEach { file ->
+            val slug = file.name.substringBefore("__")
+            val kind = file.name.substringAfter("__").substringBefore(".")
+            val bmp = BitmapFactory.decodeFile(file.absolutePath) ?: return@forEach
+            for (variant in iconVariants(bmp, kind)) base.add(Template(slug, variant))
         }
     }
 
     val templateCount get() = templates.size
+    val iconCount get() = base.size
     fun knownHeroes(): Set<String> = templates.map { it.label }.filter { it != EMPTY }.toSet()
 
     data class Match(val label: String?, val score: Float)
 
+    private fun slotFeatures(icon: Bitmap) = SLOT_INSETS.map { feature(icon, it) }
+
+    private fun bestPerLabel(fs: List<FloatArray>, pool: List<Template>): HashMap<String, Float> {
+        val best = HashMap<String, Float>()
+        for (t in pool) {
+            var m = -2f
+            for (f in fs) { val s = ncc(f, t.f); if (s > m) m = s }
+            if (m > (best[t.label] ?: -2f)) best[t.label] = m
+        }
+        return best
+    }
+
     fun match(icon: Bitmap): Match {
-        val f = feature(icon)
+        val f = feature(icon, 0.1f)
         if (f.all { it == 0f }) return Match(EMPTY, 1f) // однотонный квадрат — пустой слот
-        var best: Template? = null
+
+        // 1. Выученные эталоны
+        var bestLearned: Template? = null
         var bestScore = -2f
         for (t in templates) {
             val s = ncc(f, t.f)
-            if (s > bestScore) { bestScore = s; best = t }
+            if (s > bestScore) { bestScore = s; bestLearned = t }
         }
-        return if (best != null && bestScore >= THRESHOLD) Match(best.label, bestScore) else Match(null, bestScore)
+        if (bestLearned != null && bestScore >= THRESHOLD) return Match(bestLearned.label, bestScore)
+
+        // 2. Официальные иконки: нужен уверенный отрыв от второго по похожести героя
+        if (base.isNotEmpty()) {
+            val ranked = bestPerLabel(slotFeatures(icon), base).entries.sortedByDescending { it.value }
+            val first = ranked.getOrNull(0)
+            val second = ranked.getOrNull(1)?.value ?: -1f
+            if (first != null && first.value >= BASE_THRESHOLD && first.value - second >= BASE_MARGIN)
+                return Match(first.key, first.value)
+        }
+        return Match(null, bestScore)
+    }
+
+    /** Самые похожие герои — подсказки для быстрого обучения. */
+    fun suggest(icon: Bitmap, n: Int = 4): List<String> {
+        val fs = slotFeatures(icon)
+        val scores = bestPerLabel(fs, base)
+        bestPerLabel(fs, templates).forEach { (k, v) -> if (v > (scores[k] ?: -2f)) scores[k] = v }
+        return scores.entries.filter { it.key != EMPTY }.sortedByDescending { it.value }.take(n).map { it.key }
     }
 
     fun addTemplate(label: String, icon: Bitmap) {
         val safe = label.replace(Regex("[^a-zA-Z0-9_-]"), "_")
         val file = File(dir, "${safe}__${System.currentTimeMillis()}.png")
         FileOutputStream(file).use { icon.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        templates.add(Template(safe, feature(icon)))
+        templates.add(Template(safe, feature(icon, 0.1f)))
     }
 
     fun clearAll() {
@@ -61,9 +106,25 @@ class HeroMatcher(private val ctx: Context) {
         templates.clear()
     }
 
-    private fun feature(src: Bitmap): FloatArray {
-        val inset = (src.width * 0.1f).toInt()
-        val insetY = (src.height * 0.1f).toInt()
+    /** Варианты кадрирования официальной иконки, чтобы совпасть с квадратом слота. */
+    private fun iconVariants(bmp: Bitmap, kind: String): List<FloatArray> {
+        val w = bmp.width; val h = bmp.height
+        val side = minOf(w, h)
+        val out = ArrayList<FloatArray>()
+        // центральный квадрат
+        val center = Bitmap.createBitmap(bmp, (w - side) / 2, (h - side) / 2, side, side)
+        out.add(feature(center, 0.0f)); out.add(feature(center, 0.12f)); out.add(feature(center, 0.22f))
+        if (kind == "half" && h > w) {
+            // портрет: ещё и верхний квадрат (лицо)
+            val top = Bitmap.createBitmap(bmp, 0, 0, side, side)
+            out.add(feature(top, 0.0f)); out.add(feature(top, 0.15f))
+        }
+        return out
+    }
+
+    private fun feature(src: Bitmap, insetFrac: Float): FloatArray {
+        val inset = (src.width * insetFrac).toInt()
+        val insetY = (src.height * insetFrac).toInt()
         val inner = Bitmap.createBitmap(
             src, inset, insetY,
             (src.width - 2 * inset).coerceAtLeast(1), (src.height - 2 * insetY).coerceAtLeast(1)

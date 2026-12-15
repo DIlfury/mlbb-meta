@@ -283,7 +283,7 @@ class TeachScreen(
     private val slotList = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
     private val listScroll = ScrollView(ctx).apply { addView(slotList) }
     private val pickerBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
-    private val title = ctx.label("Обучение: нажмите «Указать» у слота и выберите героя", 13f, Color.rgb(255, 196, 0))
+    private val title = ctx.label("Обучение: выберите героя из подсказок или «Другой…»", 13f, Color.rgb(255, 196, 0))
     private var picker: HeroPicker? = null
 
     val view: View = LinearLayout(ctx).apply {
@@ -337,14 +337,29 @@ class TeachScreen(
                 if (r.label == null) Color.rgb(255, 120, 80) else Color.LTGRAY).apply { setPadding(ctx.dp(10f), 0, ctx.dp(6f), 0) }
             val row = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, ctx.dp(3f), 0, ctx.dp(3f))
+                setPadding(0, ctx.dp(3f), 0, 0)
                 addView(ImageView(ctx).apply { setImageBitmap(r.crop) }, LinearLayout.LayoutParams(ctx.dp(48f), ctx.dp(48f)))
                 addView(tv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                 addView(ctx.smallButton("Пусто") { current = r; currentLabel = tv; picked(HeroMatcher.EMPTY); unknownRows.removeAll { it.first === r } })
-                addView(ctx.smallButton("Указать") { current = r; currentLabel = tv; showPicker("$name — какой это герой?") })
+                addView(ctx.smallButton("Другой…") { current = r; currentLabel = tv; showPicker("$name — какой это герой?") })
             }
             if (r.label == null) unknownRows.add(r to tv)
             slotList.addView(row)
+            // Подсказки: самые похожие герои — выбор в одно касание
+            val hints = matcher.suggest(r.crop).filter { it != r.label }
+            if (hints.isNotEmpty()) {
+                val hintRow = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    setPadding(ctx.dp(56f), 0, 0, ctx.dp(4f))
+                    addView(ctx.label("Это: ", 12f, Color.GRAY))
+                    hints.forEach { slug ->
+                        addView(ctx.smallButton(m.name(slug)) {
+                            current = r; currentLabel = tv; picked(slug); unknownRows.removeAll { it.first === r }
+                        }.apply { textSize = 11f })
+                    }
+                }
+                slotList.addView(HorizontalScrollView(ctx).apply { addView(hintRow) })
+            }
         }
     }
 
@@ -356,7 +371,7 @@ class TeachScreen(
     }
 
     private fun showList() {
-        title.text = "Обучение: нажмите «Указать» у слота и выберите героя"
+        title.text = "Обучение: выберите героя из подсказок или «Другой…»"
         pickerBox.visibility = View.GONE
         listScroll.visibility = View.VISIBLE
     }

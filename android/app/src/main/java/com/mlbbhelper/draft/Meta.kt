@@ -20,6 +20,7 @@ data class Hero(
     val strongAgainst: List<Edge>,  // против кого этот герой хорош
     val partners: List<Edge>,       // с кем хорошо сочетается
     val badPartners: List<Edge>,    // с кем плохо сочетается
+    val icons: Map<String, String> = emptyMap(), // официальные иконки: square, head, half
 )
 
 /** Правило по предметам: если у врагов есть тег [tag] (не меньше [min] героев) — советуем [items] для своей сборки. */
@@ -53,6 +54,11 @@ class Meta(
                     strongAgainst = edges(h, "strongAgainst"),
                     partners = edges(h, "partners"),
                     badPartners = edges(h, "badPartners"),
+                    icons = h.optJSONObject("icons")?.let { o ->
+                        listOf("square", "head", "half").mapNotNull { k ->
+                            o.optString(k, "").takeIf { it.startsWith("https://") }?.let { k to it }
+                        }.toMap()
+                    } ?: emptyMap(),
                 )
             }
             val rules = ArrayList<ItemRule>()
