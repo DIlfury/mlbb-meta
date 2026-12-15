@@ -28,6 +28,16 @@ class HeroMatcher(private val ctx: Context) {
         private const val BASE_THRESHOLD = 0.65f
         private const val BASE_MARGIN = 0.05f
         // варианты кадрирования слота: отступ и сдвиг (доли стороны)
+        private const val H_SIZE = 32
+        private const val HIST_THRESHOLD = 0.90f
+        private const val HIST_MARGIN = 0.06f
+        // таблица матча: портреты круглые, квадрат калибровки может быть чуть больше или меньше
+        private val BOARD_VARIANTS = listOf(
+            Triple(0f, 0f, 0f), Triple(0.08f, 0f, 0f), Triple(0.16f, 0f, 0f),
+            Triple(0.08f, 0.05f, 0f), Triple(0.08f, -0.05f, 0f), Triple(0.08f, 0f, 0.05f),
+            Triple(0.08f, 0f, -0.05f), Triple(0f, 0.05f, 0f), Triple(0f, -0.05f, 0f),
+            Triple(0.16f, 0.05f, 0f), Triple(0.16f, -0.05f, 0f), Triple(0.16f, 0f, 0.05f),
+        )
         private val SLOT_VARIANTS = listOf(
             Triple(0.10f, 0f, 0f), Triple(0f, 0f, 0f), Triple(0.18f, 0f, 0f),
             Triple(0.08f, 0.05f, 0f), Triple(0.08f, 0f, 0.05f), Triple(0.08f, -0.04f, 0f),
@@ -36,10 +46,13 @@ class HeroMatcher(private val ctx: Context) {
     }
 
     private class Tpl(val label: String, val px: FloatArray, val kind: String)
+    private class HTpl(val label: String, val h: FloatArray)
 
     private val dir = File(ctx.filesDir, "templates").apply { mkdirs() }
     private val learned = ArrayList<Tpl>()
     private val base = ArrayList<Tpl>()
+    private val baseBoard = ArrayList<Tpl>()   // для таблицы: только лица (square/head), 3 кадрирования
+    private val baseHist = ArrayList<HTpl>()   // цветовые гистограммы лиц
 
     init {
         dir.listFiles()?.forEach { file ->
@@ -51,6 +64,11 @@ class HeroMatcher(private val ctx: Context) {
             val kind = file.name.substringAfter("__").substringBefore(".")
             val bmp = BitmapFactory.decodeFile(file.absolutePath) ?: return@forEach
             for (px in iconVariants(bmp, kind)) base.add(Tpl(slug, px, kind))
+            if (kind != "half") {
+                for (inset in floatArrayOf(0f, 0.10f, 0.20f)) baseBoard.add(Tpl(slug, pixels(bmp, inset, 0f, 0f), kind))
+                for (inset in floatArrayOf(0f, 0.08f, 0.16f, 0.24f))
+                    baseHist.add(HTpl(slug, hist(pixels(bmp, inset, 0f, 0f, H_SIZE), slot = false)))
+            }
         }
     }
 
@@ -94,7 +112,9 @@ class HeroMatcher(private val ctx: Context) {
         }
         if (bestLabel != null && bestScore >= LEARNED_THRESHOLD) return Match(bestLabel, bestScore)
 
-        // 2. Официальные иконки: нужен уверенный отрыв от второго по похожести героя
+        // 2. Официальные иконки
+        if (board) return matchBoard(icon) ?: Match(null, bestScore)
+        // драфт: нужен уверенный отрыв от второго по похожести героя
         if (base.isNotEmpty()) {
             val ranked = bestPerLabel(slotViews(icon, board), base, board).entries.sortedByDescending { it.value }
             val first = ranked.getOrNull(0)
@@ -107,6 +127,11 @@ class HeroMatcher(private val ctx: Context) {
 
     /** Самые похожие герои — подсказки для быстрого обучения. */
     fun suggest(icon: Bitmap, board: Boolean = false, n: Int = 4): List<String> {
+        if (board) {
+            val (c, h) = boardScores(icon, light = true)
+            return c.keys.union(h.keys).filter { it != EMPTY }
+                .sortedByDescending { (c[it] ?: 0f) + (h[it] ?: 0f) }.take(n)
+        }
         val views = slotViews(icon, board).take(3) // быстрее: подсказки не обязаны быть точными
         val scores = bestPerLabel(views, base, board)
         bestPerLabel(views.take(1), learned, board).forEach { (k, v) -> if (v > (scores[k] ?: -2f)) scores[k] = v }
@@ -123,6 +148,87 @@ class HeroMatcher(private val ctx: Context) {
     fun clearAll() {
         dir.listFiles()?.forEach { it.delete() }
         learned.clear()
+    }
+
+    // ------------------------------------------------------------ таблица матча
+
+    /** Оценки по форме (корреляция) и по цвету (гистограмма) для каждого героя. */
+    private fun boardScores(icon: Bitmap, light: Boolean = false): Pair<HashMap<String, Float>, HashMap<String, Float>> {
+        val variants = if (light) BOARD_VARIANTS.take(4) else BOARD_VARIANTS
+        val c = HashMap<String, Float>()
+        for ((inset, dx, dy) in variants) {
+            val px = pixels(icon, inset, dx, dy)
+            val masks = listOf(mask(px, board = true, circle = false), mask(px, board = true, circle = true))
+            for (t in baseBoard) for (m in masks) {
+                val s = ncc(px, t.px, m)
+                if (s > (c[t.label] ?: -2f)) c[t.label] = s
+            }
+        }
+        val h = HashMap<String, Float>()
+        for (inset in floatArrayOf(0f, 0.06f, 0.12f, 0.18f)) {
+            val hs = hist(pixels(icon, inset, 0f, 0f, H_SIZE), slot = true)
+            for (t in baseHist) {
+                val s = bhattacharyya(hs, t.h)
+                if (s > (h[t.label] ?: 0f)) h[t.label] = s
+            }
+        }
+        return c to h
+    }
+
+    /**
+     * Решение для таблицы матча: уверенное совпадение по форме,
+     * или уверенное по цвету — но только если герой в пятёрке самых похожих по форме.
+     */
+    private fun matchBoard(icon: Bitmap): Match? {
+        if (baseBoard.isEmpty()) return null
+        val (c, h) = boardScores(icon)
+        val rc = c.entries.sortedByDescending { it.value }
+        val c1 = rc.getOrNull(0); val c2 = rc.getOrNull(1)?.value ?: -1f
+        if (c1 != null && c1.value >= BASE_THRESHOLD && c1.value - c2 >= BASE_MARGIN) return Match(c1.key, c1.value)
+        val rh = h.entries.sortedByDescending { it.value }
+        val h1 = rh.getOrNull(0); val h2 = rh.getOrNull(1)?.value ?: 0f
+        val top5 = rc.take(5).map { it.key }
+        if (h1 != null && h1.value >= HIST_THRESHOLD && h1.value - h2 >= HIST_MARGIN && h1.key in top5)
+            return Match(h1.key, h1.value)
+        return null
+    }
+
+    /** Цветовая гистограмма (оттенок 12 × насыщенность 4 × яркость 4) внутри круга. */
+    private fun hist(px: FloatArray, slot: Boolean): FloatArray {
+        val HB = 12; val SB = 4; val VB = 4
+        val out = FloatArray(HB * SB * VB)
+        val size = sqrt((px.size / 3).toFloat()).toInt()
+        var n = 0
+        for (y in 0 until size) for (x in 0 until size) {
+            val fx = (x + 0.5f) / size; val fy = (y + 0.5f) / size
+            if ((fx - 0.5f) * (fx - 0.5f) + (fy - 0.5f) * (fy - 0.5f) > 0.42f * 0.42f) continue
+            val k = (y * size + x) * 3
+            val r = px[k] / 255f; val g = px[k + 1] / 255f; val b = px[k + 2] / 255f
+            if (slot) {
+                if (fy < 0.34f && (fx < 0.38f || fx > 0.62f)) continue          // флаги
+                if (fy > 0.75f && (fx < 0.30f || fx > 0.70f)) continue          // цифра уровня
+                if (r * 255 > 110f && r > g * 1.8f && r > b * 1.8f) continue    // красный таймер
+            }
+            val mx = maxOf(r, g, b); val mn = minOf(r, g, b); val d = mx - mn
+            var hue = 0f
+            if (d > 0f) {
+                hue = when (mx) { r -> ((g - b) / d) % 6f; g -> (b - r) / d + 2f; else -> (r - g) / d + 4f }
+                hue = (hue * 60f + 360f) % 360f
+            }
+            val sat = if (mx > 0f) d / mx else 0f
+            val hb = minOf(HB - 1, (hue / 360f * HB).toInt())
+            val sb = minOf(SB - 1, (sat * SB).toInt())
+            val vb = minOf(VB - 1, (mx * VB).toInt())
+            out[(hb * SB + sb) * VB + vb] += 1f; n++
+        }
+        if (n > 0) for (i in out.indices) out[i] /= n
+        return out
+    }
+
+    private fun bhattacharyya(a: FloatArray, b: FloatArray): Float {
+        var s = 0f
+        for (i in a.indices) s += sqrt(a[i] * b[i])
+        return s
     }
 
     // ------------------------------------------------------------ обработка картинок
@@ -143,7 +249,9 @@ class HeroMatcher(private val ctx: Context) {
      * Уменьшаем усреднением по площади (как в браузере), а не выборкой точек:
      * при грубом уменьшении теряются детали, и похожие портреты перестают совпадать.
      */
-    private fun pixels(src: Bitmap, inset: Float, dx: Float, dy: Float): FloatArray {
+    private fun pixels(src: Bitmap, inset: Float, dx: Float, dy: Float, size: Int = N): FloatArray {
+        val N = size
+        val P = size * size
         val side = minOf(src.width, src.height)
         val cut = (side * (1f - 2f * inset)).toInt().coerceAtLeast(N)
             .coerceAtMost(minOf(src.width, src.height))
@@ -172,12 +280,18 @@ class HeroMatcher(private val ctx: Context) {
     }
 
     /** Какие точки сравнивать. В таблице матча убираем угол с флагом и красные цифры таймера. */
-    private fun mask(px: FloatArray, board: Boolean): BooleanArray {
+    private fun mask(px: FloatArray, board: Boolean, circle: Boolean = false): BooleanArray {
         val m = BooleanArray(P) { true }
         if (!board) return m
         for (y in 0 until N) for (x in 0 until N) {
             val k = y * N + x
-            if (x < N * 0.4f && y < N * 0.33f) m[k] = false
+            val fx = (x + 0.5f) / N; val fy = (y + 0.5f) / N
+            // флаг страны: у союзников слева, у врагов справа
+            if (fy < 0.34f && (fx < 0.38f || fx > 0.62f)) m[k] = false
+            if (circle) {
+                if ((fx - 0.5f) * (fx - 0.5f) + (fy - 0.5f) * (fy - 0.5f) > 0.47f * 0.47f) m[k] = false
+                if (fy > 0.78f && (fx < 0.30f || fx > 0.70f)) m[k] = false  // цифра уровня
+            }
             val r = px[k * 3]; val g = px[k * 3 + 1]; val b = px[k * 3 + 2]
             if (r > 110f && r > g * 1.8f && r > b * 1.8f) m[k] = false
         }
