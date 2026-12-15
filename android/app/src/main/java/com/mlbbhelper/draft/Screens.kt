@@ -44,9 +44,16 @@ private fun Context.label(t: String, size: Float = 13f, color: Int = Color.WHITE
     text = t; textSize = size; setTextColor(color)
 }
 
-private fun Context.smallButton(t: String, onClick: () -> Unit) = Button(this).apply {
-    text = t; textSize = 12f; setOnClickListener { onClick() }
+/** Компактная кнопка: без больших системных отступов, чтобы всё помещалось на экране. */
+fun Context.smallButton(t: String, onClick: () -> Unit) = Button(this).apply {
+    text = t; textSize = 12f
+    isAllCaps = false
+    minHeight = 0; minimumHeight = 0; minWidth = 0; minimumWidth = 0
+    setPadding(dp(10f), dp(6f), dp(10f), dp(6f))
+    setOnClickListener { onClick() }
 }
+
+private fun weighted() = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
 
 /** Размер всего экрана в альбомной ориентации — так же, как кадр записи экрана. */
 private fun realLandscapeSize(ctx: Context): Pair<Int, Int> {
@@ -135,13 +142,16 @@ class CalibrationScreen(
                 override fun onStopTrackingTouch(s: SeekBar?) {}
             })
         }
-        val buttons = LinearLayout(ctx).apply {
+        val row1 = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
-            addView(ctx.smallButton("Отменить") { if (slots.isNotEmpty()) slots.removeAt(slots.size - 1); refresh() })
-            addView(ctx.smallButton("Заново") { slots.clear(); refresh() })
-            addView(ctx.smallButton("⇅") { moveBar() })
-            addView(ctx.smallButton("Выйти") { onClose(false) })
-            addView(ctx.smallButton("Готово") { save() })
+            addView(ctx.smallButton("↶ Отменить") { if (slots.isNotEmpty()) slots.removeAt(slots.size - 1); refresh() }, weighted())
+            addView(ctx.smallButton("Заново") { slots.clear(); refresh() }, weighted())
+            addView(ctx.smallButton("⇅ Панель") { moveBar() }, weighted())
+        }
+        val row2 = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(ctx.smallButton("✕ Выйти") { onClose(false) }, weighted())
+            addView(ctx.smallButton("✓ Готово") { save() }.apply { setTextColor(Color.rgb(120, 220, 120)) }, weighted())
         }
         bar = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -149,17 +159,24 @@ class CalibrationScreen(
             background = ctx.card()
             addView(hint)
             addView(ctx.label("Размер квадрата:", 11f, Color.LTGRAY))
-            addView(seek, LinearLayout.LayoutParams(ctx.dp(260f), LinearLayout.LayoutParams.WRAP_CONTENT))
-            addView(buttons)
+            addView(seek, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            addView(row1)
+            addView(row2)
         }
-        addView(bar, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+        addView(bar, FrameLayout.LayoutParams(ctx.dp(330f), FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+        // Крестик в углу — выйти можно всегда, даже если панель где-то мешает
+        addView(ctx.smallButton("✕") { onClose(false) }.apply {
+            textSize = 16f
+            background = ctx.card()
+        }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.END).apply { topMargin = ctx.dp(8f); rightMargin = ctx.dp(8f) })
         refresh()
     }
 
     private fun moveBar() {
         barOnTop = !barOnTop
-        bar.layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+        bar.layoutParams = FrameLayout.LayoutParams(ctx.dp(330f), FrameLayout.LayoutParams.WRAP_CONTENT,
             (if (barOnTop) Gravity.TOP else Gravity.BOTTOM) or Gravity.CENTER_HORIZONTAL)
     }
 
@@ -176,9 +193,9 @@ class CalibrationScreen(
         hint.text = when (t) {
             SlotType.ALLY -> "Нажмите на портрет СВОЕГО героя №$n из 5 $where"
             SlotType.ENEMY -> "Нажмите на портрет ВРАЖЕСКОГО героя №$n из 5 $where"
-            SlotType.BAN -> "Отметьте баны (поменьше квадрат) или «Готово»"
-            null -> "Все 10 героев отмечены — «Готово»"
-        } + "\nПанель мешает — «⇅» переносит её вверх/вниз"
+            SlotType.BAN -> "Баны — по желанию (уменьшите квадрат). Или «✓ Готово»"
+            null -> "Все 10 героев отмечены — «✓ Готово»"
+        }
         canvas.invalidate()
     }
 
@@ -236,11 +253,9 @@ private class HeroPicker(
         items.forEachIndexed { i, (slug, name) ->
             if (i % 4 == 0) { row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }; grid.addView(row) }
             val sel = isSelected(slug)
-            row?.addView(Button(ctx).apply {
-                text = (if (sel) "✓ " else "") + name
+            row?.addView(ctx.smallButton((if (sel) "✓ " else "") + name) { onPick(slug) }.apply {
                 textSize = 11f
                 if (sel) setTextColor(Color.rgb(255, 196, 0))
-                setOnClickListener { onPick(slug) }
             }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         }
         val rem = items.size % 4

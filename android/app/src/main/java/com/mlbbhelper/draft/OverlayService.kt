@@ -36,7 +36,7 @@ import kotlin.math.abs
 /**
  * Плавающая кнопка поверх игры.
  *  • короткое нажатие — панель: «📸 Драфт» (контрпики и совместимость) и «🛡 Предметы»;
- *  • долгое нажатие — калибровка поверх игры (отметить, где на экране слоты героев);
+ *  • калибровка — кнопкой «⚙ Слоты» в панели (поверх игры);
  *  • кнопку можно перетаскивать.
  */
 class OverlayService : Service() {
@@ -144,7 +144,7 @@ class OverlayService : Service() {
 
         var downX = 0f; var downY = 0f; var startX = 0; var startY = 0
         var moved = false; var longFired = false
-        val longPress = Runnable { longFired = true; startCalibration() }
+        val longPress = Runnable { longFired = true; togglePanel() }
         v.setOnTouchListener { _, e ->
             when (e.action) {
                 MotionEvent.ACTION_DOWN -> {
@@ -178,7 +178,7 @@ class OverlayService : Service() {
         if (panel == null) createPanel()
         if (panel?.visibility == View.VISIBLE) { panel?.visibility = View.GONE; return }
         if (panelText?.text.isNullOrBlank()) {
-            showText("📸 Драфт — снимок экрана выбора героев и контрпики.\n🛡 Предметы — что собрать против врагов из последнего драфта.", 0)
+            showText("📸 Драфт — снимок экрана выбора героев и контрпики.\n🛡 Предметы — что собрать против врагов.\n⚙ Слоты — один раз на экране драфта отметить, где портреты героев.", 0)
         }
         panel?.visibility = View.VISIBLE
     }
@@ -216,16 +216,15 @@ class OverlayService : Service() {
         val scroll = ScrollView(this).apply { addView(content) }
         root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        fun btn(t: String, onClick: () -> Unit) = Button(this).apply {
-            text = t; textSize = 12f; setOnClickListener { onClick() }
-        }
+        fun btn(t: String, onClick: () -> Unit) = smallButton(t, onClick)
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
         val teach = btn("Обучить") { openTeach() }
         row.addView(btn("📸 Драфт") { mode = "draft"; teachProfile = SlotLayout.DRAFT; analyzeDraft() })
         row.addView(btn("🛡 Предметы") { mode = "items"; showItems() })
         row.addView(teach)
+        row.addView(btn("⚙ Слоты") { startCalibration() })
         row.addView(btn("✕") { panel?.visibility = View.GONE })
-        root.addView(row)
+        root.addView(android.widget.HorizontalScrollView(this).apply { addView(row) })
 
         val w = (maxOf(screenW, screenH) * 0.44f).toInt()
         val h = (minOf(screenW, screenH) * 0.85f).toInt()
@@ -246,10 +245,8 @@ class OverlayService : Service() {
         })
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         options.forEach { slug ->
-            row.addView(Button(this).apply {
-                text = (if (slug == selected) "✓ " else "") + meta.name(slug)
-                textSize = 11f
-                setOnClickListener { onPick(if (slug == selected) null else slug) }
+            row.addView(smallButton((if (slug == selected) "✓ " else "") + meta.name(slug)) {
+                onPick(if (slug == selected) null else slug)
             })
         }
         box.addView(android.widget.HorizontalScrollView(this).apply { addView(row) })
@@ -259,10 +256,10 @@ class OverlayService : Service() {
     private fun sourceRow() {
         val box = chips ?: return
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(6f), 0, 0) }
-        row.addView(Button(this).apply { text = "📷 Таблица"; textSize = 11f; setOnClickListener { scanScoreboard() } })
-        row.addView(Button(this).apply { text = "✍ Вручную"; textSize = 11f; setOnClickListener { openManualPick() } })
+        row.addView(smallButton("📷 Таблица") { scanScoreboard() })
+        row.addView(smallButton("✍ Вручную") { openManualPick() })
         if (SlotLayout.load(this, SlotLayout.SCOREBOARD).isNotEmpty())
-            row.addView(Button(this).apply { text = "⚙ Таблица"; textSize = 11f; setOnClickListener { calibrateScoreboard() } })
+            row.addView(smallButton("⚙ Таблица") { calibrateScoreboard() })
         box.addView(android.widget.HorizontalScrollView(this).apply { addView(row) })
     }
 
@@ -349,7 +346,7 @@ class OverlayService : Service() {
         chips?.removeAllViews()
         val slots = SlotLayout.load(this)
         if (slots.isEmpty()) {
-            showText("Сначала калибровка.\n\nОткройте драфт в игре и ДОЛГО нажмите на 🎯 — отметьте, где находятся слоты героев.", 0)
+            showText("Сначала калибровка.\n\nНа экране драфта нажмите «⚙ Слоты» и отметьте, где находятся портреты героев.", 0)
             return
         }
         captureClean { bmp ->
@@ -451,7 +448,7 @@ class OverlayService : Service() {
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .setContentTitle("MLBB Draft Helper работает")
-            .setContentText("Нажмите 🎯: драфт или предметы. Долгое нажатие — калибровка.")
+            .setContentText("Нажмите 🎯: драфт, предметы, калибровка слотов.")
             .setOngoing(true)
             .addAction(Notification.Action.Builder(
                 Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel), "Стоп", stop
