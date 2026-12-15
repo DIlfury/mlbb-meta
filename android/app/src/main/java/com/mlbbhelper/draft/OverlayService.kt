@@ -36,7 +36,7 @@ import kotlin.math.abs
 /**
  * Плавающая кнопка поверх игры.
  *  • короткое нажатие — панель: «📸 Драфт» (контрпики и совместимость) и «🛡 Предметы»;
- *  • долгое нажатие — калибровка (отметить, где на экране слоты героев);
+ *  • долгое нажатие — калибровка поверх игры (отметить, где на экране слоты героев);
  *  • кнопку можно перетаскивать.
  */
 class OverlayService : Service() {
@@ -74,7 +74,7 @@ class OverlayService : Service() {
         when (intent?.action) {
             ACTION_STOP -> { stopSelf(); return START_NOT_STICKY }
             ACTION_RECOMPUTE -> {
-                val profile = intent.getStringExtra(TeachActivity.EXTRA_PROFILE) ?: SlotLayout.DRAFT
+                val profile = intent.getStringExtra("profile") ?: SlotLayout.DRAFT
                 if (capturer == null) stopSelf() else recomputeFromLast(profile)
                 return START_NOT_STICKY
             }
@@ -287,29 +287,25 @@ class OverlayService : Service() {
     }
 
     private fun openManualPick() {
-        panel?.visibility = View.GONE
-        startActivity(Intent(this, ManualPickActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        val meta = MetaRepository.load(this) ?: return
+        openScreen(ManualPickScreen(themed(), meta) { saved ->
+            closeScreen()
+            mode = "items"; showItems()
+        }.view, focusable = true, full = false)
     }
 
     private fun calibrateScoreboard() {
-        captureClean { bmp ->
-            if (bmp == null) return@captureClean
-            worker.execute {
-                Recognition.saveLast(this, bmp)
-                main.post {
-                    startActivity(Intent(this, CalibrationActivity::class.java)
-                        .putExtra(CalibrationActivity.EXTRA_PROFILE, SlotLayout.SCOREBOARD)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                }
-            }
-        }
+        openScreen(CalibrationScreen(themed(), SlotLayout.SCOREBOARD) { saved ->
+            closeScreen()
+            if (saved) Toast.makeText(this, "Теперь «📷 Таблица» узнаёт героев из таблицы", Toast.LENGTH_LONG).show()
+        }.view, focusable = false, full = true)
     }
 
     /** Снимок таблицы матча: узнаём героев обеих команд и запоминаем их для советов по предметам. */
     private fun scanScoreboard() {
         val slots = SlotLayout.load(this, SlotLayout.SCOREBOARD)
         if (slots.isEmpty()) {
-            Toast.makeText(this, "Первый раз: отметьте, где в таблице портреты героев", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Первый раз: откройте таблицу матча и отметьте портреты героев", Toast.LENGTH_LONG).show()
             calibrateScoreboard()
             return
         }
@@ -395,22 +391,52 @@ class OverlayService : Service() {
     }
 
     private fun startCalibration() {
-        captureClean { bmp ->
-            if (bmp == null) return@captureClean
-            worker.execute {
-                Recognition.saveLast(this, bmp)
-                main.post {
-                    startActivity(Intent(this, CalibrationActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                }
-            }
-        }
+        openScreen(CalibrationScreen(themed(), SlotLayout.DRAFT) { closeScreen() }.view, focusable = false, full = true)
     }
 
     private fun openTeach() {
+        val profile = teachProfile
+        openScreen(TeachScreen(themed(), profile) { changed ->
+            closeScreen()
+            if (changed) recomputeFromLast(profile) else panel?.visibility = View.VISIBLE
+        }.view, focusable = true, full = false)
+    }
+
+    // ---------- Окна поверх игры (калибровка, обучение, ручной выбор) ----------
+
+    private var screen: View? = null
+
+    private fun themed() = android.view.ContextThemeWrapper(this, android.R.style.Theme_DeviceDefault)
+
+    private fun openScreen(v: View, focusable: Boolean, full: Boolean) {
+        closeScreen()
         panel?.visibility = View.GONE
-        startActivity(Intent(this, TeachActivity::class.java)
-            .putExtra(TeachActivity.EXTRA_PROFILE, teachProfile)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        bubble?.visibility = View.GONE
+        var flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        if (!focusable) flags = flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        if (full) flags = flags or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        else flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+        val sw = maxOf(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels)
+        val sh = minOf(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels)
+        val lp = WindowManager.LayoutParams(
+            if (full) WindowManager.LayoutParams.MATCH_PARENT else (sw * 0.72f).toInt(),
+            if (full) WindowManager.LayoutParams.MATCH_PARENT else (sh * 0.92f).toInt(),
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, flags, PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = if (full) Gravity.TOP or Gravity.START else Gravity.CENTER
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                    WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        wm.addView(v, lp)
+        screen = v
+    }
+
+    private fun closeScreen() {
+        screen?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        screen = null
+        bubble?.visibility = View.VISIBLE
     }
 
     // ---------- Служебное ----------
@@ -438,7 +464,8 @@ class OverlayService : Service() {
         main.removeCallbacksAndMessages(null)
         bubble?.let { try { wm.removeView(it) } catch (_: Exception) {} }
         panel?.let { try { wm.removeView(it) } catch (_: Exception) {} }
-        bubble = null; panel = null
+        screen?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        bubble = null; panel = null; screen = null
         capturer?.release(); capturer = null
         worker.shutdown()
         super.onDestroy()

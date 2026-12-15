@@ -22,22 +22,6 @@
             </intent-filter>
         </activity>
 
-        <activity
-            android:name=".CalibrationActivity"
-            android:exported="false"
-            android:screenOrientation="sensorLandscape"
-            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
-
-        <activity
-            android:name=".TeachActivity"
-            android:exported="false"
-            android:screenOrientation="sensorLandscape" />
-
-        <activity
-            android:name=".ManualPickActivity"
-            android:exported="false"
-            android:screenOrientation="sensorLandscape" />
-
         <service
             android:name=".OverlayService"
             android:exported="false"
