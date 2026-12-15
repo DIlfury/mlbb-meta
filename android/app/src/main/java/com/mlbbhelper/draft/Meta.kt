@@ -87,12 +87,13 @@ class Meta(
 object MetaRepository {
     private const val PREFS = "settings"
     const val KEY_URL = "meta_url"
+    const val DEFAULT_URL = "https://raw.githubusercontent.com/DIlfury/mlbb-meta/main/meta.json"
     @Volatile private var cached: Meta? = null
 
     private fun file(ctx: Context) = File(ctx.filesDir, "meta.json")
 
     fun url(ctx: Context): String =
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_URL, "") ?: ""
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_URL, DEFAULT_URL)?.ifBlank { DEFAULT_URL } ?: DEFAULT_URL
 
     fun setUrl(ctx: Context, url: String) =
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_URL, url.trim()).apply()

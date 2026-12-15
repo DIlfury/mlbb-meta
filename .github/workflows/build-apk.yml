@@ -1,0 +1,39 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+      - ".github/workflows/build-apk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../MLBB-Draft-Helper.apk
+      - name: Publish to the "apk" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete apk --yes --cleanup-tag || true
+          gh release create apk MLBB-Draft-Helper.apk \
+            --title "MLBB Draft Helper (APK)" \
+            --notes "Откройте эту страницу на телефоне и нажмите MLBB-Draft-Helper.apk. Сборка $(date -u +'%Y-%m-%d %H:%M') UTC, коммит ${GITHUB_SHA::7}." \
+            --latest

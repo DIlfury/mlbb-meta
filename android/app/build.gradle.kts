@@ -15,7 +15,21 @@ android {
         versionName = "1.0"
     }
 
+    // Постоянный ключ подписи: APK из GitHub всегда подписан одинаково,
+    // поэтому новую версию можно ставить поверх старой (калибровка и выученные герои сохраняются).
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("debug")
+        }
         release {
             isMinifyEnabled = false
         }
