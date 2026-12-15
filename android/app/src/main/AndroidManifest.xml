@@ -33,6 +33,11 @@
             android:exported="false"
             android:screenOrientation="sensorLandscape" />
 
+        <activity
+            android:name=".ManualPickActivity"
+            android:exported="false"
+            android:screenOrientation="sensorLandscape" />
+
         <service
             android:name=".OverlayService"
             android:exported="false"

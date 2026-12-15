@@ -23,12 +23,16 @@ data class Slot(val type: SlotType, val cx: Float, val cy: Float, val size: Floa
     }
 }
 
+/** Профили калибровки: экран драфта и таблица матча. */
 object SlotLayout {
     private const val PREFS = "layout"
-    private const val KEY = "slots"
+    const val DRAFT = "draft"
+    const val SCOREBOARD = "scoreboard"
 
-    fun load(ctx: Context): List<Slot> {
-        val s = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null) ?: return emptyList()
+    private fun key(profile: String) = if (profile == DRAFT) "slots" else "slots_$profile"
+
+    fun load(ctx: Context, profile: String = DRAFT): List<Slot> {
+        val s = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(key(profile), null) ?: return emptyList()
         return try {
             val a = JSONArray(s)
             List(a.length()) {
@@ -41,12 +45,12 @@ object SlotLayout {
         } catch (e: Exception) { emptyList() }
     }
 
-    fun save(ctx: Context, slots: List<Slot>) {
+    fun save(ctx: Context, slots: List<Slot>, profile: String = DRAFT) {
         val a = JSONArray()
         slots.forEach {
             a.put(JSONObject().put("t", it.type.name).put("x", it.cx.toDouble())
                 .put("y", it.cy.toDouble()).put("s", it.size.toDouble()))
         }
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, a.toString()).apply()
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(key(profile), a.toString()).apply()
     }
 }

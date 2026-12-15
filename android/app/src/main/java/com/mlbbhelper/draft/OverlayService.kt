@@ -45,6 +45,7 @@ class OverlayService : Service() {
         const val ACTION_START = "start"
         const val ACTION_STOP = "stop"
         const val ACTION_RECOMPUTE = "recompute"
+        const val ACTION_SHOW_ITEMS = "show_items"
         const val EXTRA_CODE = "code"
         const val EXTRA_DATA = "data"
         private const val CHANNEL = "overlay"
@@ -73,7 +74,12 @@ class OverlayService : Service() {
         when (intent?.action) {
             ACTION_STOP -> { stopSelf(); return START_NOT_STICKY }
             ACTION_RECOMPUTE -> {
-                if (capturer == null) stopSelf() else recomputeFromLast()
+                val profile = intent.getStringExtra(TeachActivity.EXTRA_PROFILE) ?: SlotLayout.DRAFT
+                if (capturer == null) stopSelf() else recomputeFromLast(profile)
+                return START_NOT_STICKY
+            }
+            ACTION_SHOW_ITEMS -> {
+                if (capturer == null) stopSelf() else { mode = "items"; showItems() }
                 return START_NOT_STICKY
             }
             ACTION_START -> start(intent)
@@ -166,6 +172,7 @@ class OverlayService : Service() {
 
     private var chips: LinearLayout? = null
     private var mode = "draft"
+    private var teachProfile = SlotLayout.DRAFT
 
     private fun togglePanel() {
         if (panel == null) createPanel()
@@ -179,7 +186,7 @@ class OverlayService : Service() {
     private fun showText(text: String, unknown: Int) {
         if (panel == null) createPanel()
         panelText?.text = text
-        teachButton?.visibility = if (mode == "draft") View.VISIBLE else View.GONE
+        teachButton?.visibility = if (mode == "draft" || unknown > 0) View.VISIBLE else View.GONE
         teachButton?.text = if (unknown > 0) "Обучить ($unknown)" else "Исправить"
         panel?.visibility = View.VISIBLE
     }
@@ -214,7 +221,7 @@ class OverlayService : Service() {
         }
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
         val teach = btn("Обучить") { openTeach() }
-        row.addView(btn("📸 Драфт") { mode = "draft"; analyzeDraft() })
+        row.addView(btn("📸 Драфт") { mode = "draft"; teachProfile = SlotLayout.DRAFT; analyzeDraft() })
         row.addView(btn("🛡 Предметы") { mode = "items"; showItems() })
         row.addView(teach)
         row.addView(btn("✕") { panel?.visibility = View.GONE })
@@ -248,18 +255,83 @@ class OverlayService : Service() {
         box.addView(android.widget.HorizontalScrollView(this).apply { addView(row) })
     }
 
-    private fun showItems() {
+    /** Кнопки «откуда взять врагов»: снимок таблицы матча или ручной выбор. */
+    private fun sourceRow() {
+        val box = chips ?: return
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(6f), 0, 0) }
+        row.addView(Button(this).apply { text = "📷 Таблица"; textSize = 11f; setOnClickListener { scanScoreboard() } })
+        row.addView(Button(this).apply { text = "✍ Вручную"; textSize = 11f; setOnClickListener { openManualPick() } })
+        if (SlotLayout.load(this, SlotLayout.SCOREBOARD).isNotEmpty())
+            row.addView(Button(this).apply { text = "⚙ Таблица"; textSize = 11f; setOnClickListener { calibrateScoreboard() } })
+        box.addView(android.widget.HorizontalScrollView(this).apply { addView(row) })
+    }
+
+    private fun showItems(note: String = "", unknown: Int = 0) {
         val meta = MetaRepository.load(this)
         chips?.removeAllViews()
+        if (unknown == 0) teachProfile = SlotLayout.DRAFT
         if (meta == null) { showText("Нет данных. Укажите ссылку на meta.json в приложении и обновите данные.", 0); return }
         val st = DraftMemory.load(this)
         if (st.enemies.isEmpty()) {
-            showText("Пока не знаю врагов.\nНа экране выбора героев нажмите «📸 Драфт» — враги запомнятся на весь матч.", 0)
+            showText(note + "Пока не знаю врагов. Укажите их одним из способов:\n" +
+                    "• «📸 Драфт» — на экране выбора героев (рейтинг);\n" +
+                    "• «📷 Таблица» — в матче откройте таблицу матча (нажмите на счёт вверху экрана) и нажмите;\n" +
+                    "• «✍ Вручную» — выбрать из списка (подходит для любого режима).", unknown)
+            sourceRow()
             return
         }
-        showText(ItemAdvisor.text(meta, st.me, st.enemies, st.threat), 0)
+        showText(note + ItemAdvisor.text(meta, st.me, st.enemies, st.threat), unknown)
         if (st.allies.isNotEmpty()) chipRow("Я играю за:", st.allies, st.me, meta) { DraftMemory.setMe(this, it); showItems() }
         chipRow("Кто опасен (по таблице матча)?", st.enemies, st.threat, meta) { DraftMemory.setThreat(this, it); showItems() }
+        sourceRow()
+    }
+
+    private fun openManualPick() {
+        panel?.visibility = View.GONE
+        startActivity(Intent(this, ManualPickActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    private fun calibrateScoreboard() {
+        captureClean { bmp ->
+            if (bmp == null) return@captureClean
+            worker.execute {
+                Recognition.saveLast(this, bmp)
+                main.post {
+                    startActivity(Intent(this, CalibrationActivity::class.java)
+                        .putExtra(CalibrationActivity.EXTRA_PROFILE, SlotLayout.SCOREBOARD)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            }
+        }
+    }
+
+    /** Снимок таблицы матча: узнаём героев обеих команд и запоминаем их для советов по предметам. */
+    private fun scanScoreboard() {
+        val slots = SlotLayout.load(this, SlotLayout.SCOREBOARD)
+        if (slots.isEmpty()) {
+            Toast.makeText(this, "Первый раз: отметьте, где в таблице портреты героев", Toast.LENGTH_LONG).show()
+            calibrateScoreboard()
+            return
+        }
+        captureClean { bmp ->
+            if (bmp == null) { showText("Не удалось снять экран. Перезапустите помощник.", 0); return@captureClean }
+            worker.execute {
+                Recognition.saveLast(this, bmp)
+                val note = applyScoreboard(bmp, slots)
+                main.post { mode = "items"; showItems(note.first, note.second) }
+            }
+        }
+    }
+
+    /** Распознаёт таблицу, сохраняет команды. Возвращает пометку для панели и число нераспознанных. */
+    private fun applyScoreboard(bmp: Bitmap, slots: List<Slot>): Pair<String, Int> {
+        val m = matcher ?: HeroMatcher(this).also { matcher = it }
+        val snap = Recognition.analyze(bmp, slots, m)
+        if (snap.enemies.isNotEmpty()) DraftMemory.saveDraft(this, snap.allies, snap.enemies, emptyList())
+        teachProfile = SlotLayout.SCOREBOARD
+        val note = if (snap.unknown > 0)
+            "❓ В таблице не распознано: ${snap.unknown} — нажмите «Обучить» (каждого героя один раз)\n\n" else ""
+        return note to snap.unknown
     }
 
     // ---------- Действия ----------
@@ -294,12 +366,17 @@ class OverlayService : Service() {
         }
     }
 
-    private fun recomputeFromLast() {
+    private fun recomputeFromLast(profile: String) {
         worker.execute {
             matcher = HeroMatcher(this) // перечитать новые эталоны
             val bmp = Recognition.loadLast(this) ?: return@execute
-            val msg = buildAdvice(bmp, SlotLayout.load(this))
-            main.post { if (bubble != null) { mode = "draft"; chips?.removeAllViews(); showText(msg.first, msg.second) } }
+            if (profile == SlotLayout.SCOREBOARD) {
+                val note = applyScoreboard(bmp, SlotLayout.load(this, SlotLayout.SCOREBOARD))
+                main.post { if (bubble != null) { mode = "items"; showItems(note.first, note.second) } }
+            } else {
+                val msg = buildAdvice(bmp, SlotLayout.load(this))
+                main.post { if (bubble != null) { mode = "draft"; teachProfile = SlotLayout.DRAFT; chips?.removeAllViews(); showText(msg.first, msg.second) } }
+            }
         }
     }
 
@@ -331,7 +408,9 @@ class OverlayService : Service() {
 
     private fun openTeach() {
         panel?.visibility = View.GONE
-        startActivity(Intent(this, TeachActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        startActivity(Intent(this, TeachActivity::class.java)
+            .putExtra(TeachActivity.EXTRA_PROFILE, teachProfile)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     // ---------- Служебное ----------

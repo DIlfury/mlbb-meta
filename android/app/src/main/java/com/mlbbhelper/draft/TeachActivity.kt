@@ -26,6 +26,7 @@ import java.util.Locale
  * и в следующий раз этот герой будет узнан автоматически.
  */
 class TeachActivity : Activity() {
+    companion object { const val EXTRA_PROFILE = "profile" }
 
     private lateinit var matcher: HeroMatcher
     private var meta: Meta? = null
@@ -38,7 +39,8 @@ class TeachActivity : Activity() {
         matcher = HeroMatcher(this)
         meta = MetaRepository.load(this)
         val bmp = Recognition.loadLast(this)
-        val slots = SlotLayout.load(this)
+        val profile = intent.getStringExtra(EXTRA_PROFILE) ?: SlotLayout.DRAFT
+        val slots = SlotLayout.load(this, profile)
         if (bmp == null || slots.isEmpty()) {
             Toast.makeText(this, "Нет снимка или калибровки", Toast.LENGTH_LONG).show(); finish(); return
         }
@@ -60,7 +62,8 @@ class TeachActivity : Activity() {
         val done = Button(this).apply {
             text = "Готово — пересчитать советы"
             setOnClickListener {
-                startService(Intent(this@TeachActivity, OverlayService::class.java).setAction(OverlayService.ACTION_RECOMPUTE))
+                startService(Intent(this@TeachActivity, OverlayService::class.java)
+                    .setAction(OverlayService.ACTION_RECOMPUTE).putExtra(EXTRA_PROFILE, profile))
                 finish()
             }
         }

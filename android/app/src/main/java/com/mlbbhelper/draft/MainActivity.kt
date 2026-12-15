@@ -57,8 +57,11 @@ class MainActivity : Activity() {
             startService(Intent(this, OverlayService::class.java).setAction(OverlayService.ACTION_STOP))
             refreshStatus()
         })
-        col.addView(button("Сбросить калибровку слотов") {
+        col.addView(button("Сбросить калибровку драфта") {
             SlotLayout.save(this, emptyList()); refreshStatus()
+        })
+        col.addView(button("Сбросить калибровку таблицы матча") {
+            SlotLayout.save(this, emptyList(), SlotLayout.SCOREBOARD); refreshStatus()
         })
         col.addView(button("Удалить все эталоны героев") {
             AlertDialog.Builder(this).setMessage("Удалить все выученные иконки? Их придётся указывать заново.")
@@ -73,7 +76,8 @@ class MainActivity : Activity() {
             "3. Зайдите в игру. На экране драфта ДОЛГО нажмите 🎯 — отметьте 5 своих слотов, 5 вражеских и баны. Это делается один раз.\n" +
             "4. На драфте: 🎯 → «📸 Драфт» — контрпики, затем совместимость с вашей командой и баны.\n" +
             "5. Если герой не распознан — «Обучить» и выберите его из списка. Каждого героя нужно указать один раз.\n" +
-            "6. В матче: 🎯 → «🛡 Предметы». Отметьте, за кого играете, и кто из врагов опасен (по таблице матча) — советы подстроятся.\n\n" +
+            "6. В матче: 🎯 → «🛡 Предметы». Отметьте, за кого играете, и кто из врагов опасен (по таблице матча) — советы подстроятся.\n" +
+            "7. Обычный режим (без драфта): в матче откройте таблицу матча (нажмите на счёт вверху экрана), 🎯 → «🛡 Предметы» → «📷 Таблица». В первый раз отметьте портреты 5 своих и 5 вражеских героев. Или «✍ Вручную» — выбрать врагов из списка.\n\n" +
             "Данные: Rone Arena (arena.rone.dev), неофициальный проект сообщества на основе данных Moonton. " +
             "Это неофициальное приложение, не связанное с Moonton. Оно только смотрит на экран и ничего не меняет в игре.", 14f))
 
@@ -93,7 +97,9 @@ class MainActivity : Activity() {
             val s = buildString {
                 append(if (OverlayService.running) "Помощник: работает\n" else "Помощник: выключен\n")
                 append(if (meta != null) "Данные: ${meta.heroes.size} героев, ${meta.generatedAt.take(10)}\n" else "Данные: не загружены\n")
-                append("Калибровка: ${if (slots.isEmpty()) "не сделана" else "${slots.size} слотов"}\n")
+                append("Калибровка драфта: ${if (slots.isEmpty()) "не сделана" else "${slots.size} слотов"}\n")
+                val board = SlotLayout.load(this@MainActivity, SlotLayout.SCOREBOARD)
+                append("Калибровка таблицы: ${if (board.isEmpty()) "не сделана" else "${board.size} слотов"}\n")
                 append("Выучено героев: ${templates.knownHeroes().size} (эталонов ${templates.templateCount})")
             }
             runOnUiThread { status.text = s }

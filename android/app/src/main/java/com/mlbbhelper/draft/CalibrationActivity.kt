@@ -25,8 +25,12 @@ import android.widget.Toast
  */
 class CalibrationActivity : Activity() {
 
+    companion object { const val EXTRA_PROFILE = "profile" }
+
     private val slots = ArrayList<Slot>()
     private var size = 0.12f
+    private var profile = SlotLayout.DRAFT
+    private val isBoard get() = profile == SlotLayout.SCOREBOARD
     private lateinit var view: CalibView
     private lateinit var hint: TextView
 
@@ -37,7 +41,9 @@ class CalibrationActivity : Activity() {
             Toast.makeText(this, "Нет снимка экрана. Долго нажмите 🎯 на экране драфта.", Toast.LENGTH_LONG).show()
             finish(); return
         }
-        slots.addAll(SlotLayout.load(this))
+        profile = intent.getStringExtra(EXTRA_PROFILE) ?: SlotLayout.DRAFT
+        if (isBoard) size = 0.08f
+        slots.addAll(SlotLayout.load(this, profile))
         slots.lastOrNull()?.let { size = it.size }
 
         view = CalibView(this, bmp)
@@ -78,19 +84,21 @@ class CalibrationActivity : Activity() {
         refresh()
     }
 
-    private fun nextType(): SlotType {
+    private fun nextType(): SlotType? {
         val a = slots.count { it.type == SlotType.ALLY }
         val e = slots.count { it.type == SlotType.ENEMY }
-        return when { a < 5 -> SlotType.ALLY; e < 5 -> SlotType.ENEMY; else -> SlotType.BAN }
+        return when { a < 5 -> SlotType.ALLY; e < 5 -> SlotType.ENEMY; isBoard -> null; else -> SlotType.BAN }
     }
 
     private fun refresh() {
         val t = nextType()
-        val n = slots.count { it.type == t } + 1
+        val n = if (t == null) 0 else slots.count { it.type == t } + 1
+        val where = if (isBoard) "в таблице матча" else "на драфте"
         hint.text = when (t) {
-            SlotType.ALLY -> "Нажмите на центр СВОЕГО героя №$n из 5 (ползунок внизу — размер)"
-            SlotType.ENEMY -> "Нажмите на центр ВРАЖЕСКОГО героя №$n из 5"
+            SlotType.ALLY -> "Нажмите на центр портрета СВОЕГО героя №$n из 5 $where (ползунок внизу — размер)"
+            SlotType.ENEMY -> "Нажмите на центр портрета ВРАЖЕСКОГО героя №$n из 5 $where"
             SlotType.BAN -> "Отметьте иконки банов (уменьшите размер ползунком) или нажмите «Готово»"
+            null -> "Все 10 героев отмечены — нажмите «Готово»"
         }
         view.invalidate()
     }
@@ -99,8 +107,9 @@ class CalibrationActivity : Activity() {
         if (slots.none { it.type == SlotType.ENEMY }) {
             Toast.makeText(this, "Отметьте хотя бы вражеские слоты", Toast.LENGTH_SHORT).show(); return
         }
-        SlotLayout.save(this, slots)
-        Toast.makeText(this, "Сохранено: ${slots.size} слотов. Теперь нажмите 🎯 на драфте.", Toast.LENGTH_LONG).show()
+        SlotLayout.save(this, slots, profile)
+        val next = if (isBoard) "Теперь в матче: 🎯 → «🛡 Предметы» → «📷 Таблица»." else "Теперь нажмите 🎯 на драфте."
+        Toast.makeText(this, "Сохранено: ${slots.size} слотов. $next", Toast.LENGTH_LONG).show()
         finish()
     }
 
@@ -137,7 +146,8 @@ class CalibrationActivity : Activity() {
             if (e.action == MotionEvent.ACTION_UP && dst.contains(e.x, e.y)) {
                 val cx = (e.x - dst.left) / dst.width()
                 val cy = (e.y - dst.top) / dst.height()
-                if (slots.size < 20) slots.add(Slot(nextType(), cx, cy, size))
+                val t = nextType()
+                if (t != null && slots.size < 20) slots.add(Slot(t, cx, cy, size))
                 refresh()
             }
             return true
