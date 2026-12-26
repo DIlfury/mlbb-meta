@@ -148,26 +148,53 @@ def merge(dst, extra):
 
 
 # Правила по предметам. Условие: тег у врагов (min — сколько врагов нужно; для героя,
-# которого вы отметили опасным, достаточно одного). Предметы — для вашего типа сборки.
+# которого вы отметили опасным, достаточно одного). Предметы — для вашей роли:
+#   magic — маги и герои с магическим уроном, marksman — стрелки, assassin — физ. убийцы,
+#   fighter — бойцы, tank — танки и поддержка.
+# kind: attack — предметы на урон против пика врага (главное для всех, кроме танков);
+#       defense — защита, для атакующих ролей советуется не больше одной и только при угрозе;
+#       boots — ботинки.
 ITEM_RULES = [
-    {"id": "antiheal", "title": "Против лечения", "tag": "heal", "min": 1,
-     "items": {"physical": ["Sea Halberd"], "magic": ["Glowing Wand"], "tank": ["Dominance Ice"]}},
-    {"id": "magic_burst", "title": "Против магического взрыва", "tag": "magic_burst", "min": 1,
-     "items": {"physical": ["Athena's Shield"], "magic": ["Athena's Shield"], "tank": ["Athena's Shield"]}},
-    {"id": "basic_attack", "title": "Против стрелков (обычные атаки)", "tag": "basic_attack", "min": 1,
-     "items": {"physical": ["Wind of Nature"], "magic": ["Winter Crown"], "tank": ["Blade Armor", "Chastise Pauldron"]}},
-    {"id": "phys_burst", "title": "Против физического взрыва", "tag": "phys_burst", "min": 1,
-     "items": {"physical": ["Wind of Nature"], "magic": ["Winter Crown"], "tank": ["Antique Cuirass"]}},
-    {"id": "magic_many", "title": "У врагов много магии", "tag": "magic", "min": 3,
-     "items": {"physical": ["Athena's Shield"], "magic": ["Athena's Shield"], "tank": ["Radiant Armor", "Tough Boots"]}},
-    {"id": "phys_many", "title": "У врагов много физ. урона", "tag": "physical", "min": 3,
-     "items": {"physical": ["Warrior Boots"], "magic": ["Warrior Boots"], "tank": ["Antique Cuirass", "Warrior Boots"]}},
-    {"id": "cc", "title": "Много контроля", "tag": "cc", "min": 2,
-     "items": {"physical": ["Tough Boots"], "magic": ["Tough Boots", "Winter Crown"], "tank": ["Tough Boots", "Brute Force Breastplate"]}},
-    {"id": "tanks", "title": "Плотные враги", "tag": "tank", "min": 2,
-     "items": {"physical": ["Malefic Roar"], "magic": ["Divine Glaive"], "tank": []}},
-    {"id": "late", "title": "На позднюю игру", "tag": "any", "min": 1,
-     "items": {"physical": ["Immortality"], "magic": ["Immortality"], "tank": ["Immortality"]}},
+    # ---------- урон против пика врага ----------
+    {"id": "vs_tanks", "kind": "attack", "title": "Против танков и героев с большим HP", "tag": "tank", "min": 1,
+     "items": {"magic": ["Wishing Lantern"], "marksman": ["Demon Hunter Sword"], "assassin": ["Malefic Roar"],
+               "fighter": ["War Axe"], "tank": []}},
+    {"id": "vs_armor", "kind": "attack", "title": "Много брони и защиты у врагов", "tag": "tank", "min": 2,
+     "items": {"magic": ["Divine Glaive", "Genius Wand"], "marksman": ["Malefic Roar"], "assassin": ["Malefic Roar"],
+               "fighter": ["Malefic Roar"], "tank": []}},
+    {"id": "antiheal", "kind": "attack", "title": "Против лечения и вампиризма", "tag": "heal", "min": 1,
+     "items": {"magic": ["Glowing Wand"], "marksman": ["Sea Halberd"], "assassin": ["Sea Halberd"],
+               "fighter": ["Sea Halberd"], "tank": ["Dominance Ice"]}},
+    {"id": "vs_squishy", "kind": "attack", "title": "Много хрупких целей (стрелки, маги)", "tag": "squishy", "min": 2,
+     "items": {"magic": ["Holy Crystal", "Blood Wings"], "marksman": ["Blade of Despair"],
+               "assassin": ["Blade of Despair", "Hunter Strike"], "fighter": ["Blade of Despair"], "tank": []}},
+    {"id": "vs_mobile", "kind": "attack", "title": "Против юрких героев (убийцы, рывки)", "tag": "mobile", "min": 2,
+     "items": {"magic": ["Ice Queen Wand"], "marksman": ["Corrosion Scythe"], "assassin": ["Hunter Strike"],
+               "fighter": ["Thunder Belt"], "tank": []}},
+    # ---------- ботинки ----------
+    {"id": "boots_cc", "kind": "boots", "title": "Ботинки: много контроля", "tag": "cc", "min": 2,
+     "items": {"magic": ["Tough Boots"], "marksman": ["Tough Boots"], "assassin": ["Tough Boots"],
+               "fighter": ["Tough Boots"], "tank": ["Tough Boots"]}},
+    {"id": "boots_phys", "kind": "boots", "title": "Ботинки: много физ. урона", "tag": "physical", "min": 4,
+     "items": {"magic": ["Warrior Boots"], "marksman": ["Warrior Boots"], "assassin": ["Warrior Boots"],
+               "fighter": ["Warrior Boots"], "tank": ["Warrior Boots"]}},
+    # ---------- защита (для атакующих ролей — одна, если вас постоянно убивают) ----------
+    {"id": "def_phys_burst", "kind": "defense", "title": "Если вас взрывает физ. убийца", "tag": "phys_burst", "min": 1,
+     "items": {"magic": ["Winter Crown"], "marksman": ["Wind of Nature"], "assassin": ["Antique Cuirass"],
+               "fighter": ["Queen's Wings"], "tank": ["Antique Cuirass"]}},
+    {"id": "def_magic_burst", "kind": "defense", "title": "Если вас взрывает маг", "tag": "magic_burst", "min": 1,
+     "items": {"magic": ["Winter Crown"], "marksman": ["Rose Gold Meteor"], "assassin": ["Athena's Shield"],
+               "fighter": ["Athena's Shield"], "tank": ["Athena's Shield"]}},
+    {"id": "def_marksman", "kind": "defense", "title": "Против сильного стрелка", "tag": "basic_attack", "min": 1,
+     "items": {"magic": ["Winter Crown"], "marksman": ["Wind of Nature"], "assassin": ["Blade Armor"],
+               "fighter": ["Blade Armor"], "tank": ["Blade Armor", "Chastise Pauldron"]}},
+    {"id": "tank_magic", "kind": "defense", "title": "У врагов много магии", "tag": "magic", "min": 3,
+     "items": {"tank": ["Radiant Armor"]}},
+    {"id": "tank_cc", "kind": "defense", "title": "Много контроля", "tag": "cc", "min": 2,
+     "items": {"tank": ["Brute Force Breastplate"], "fighter": ["Brute Force Breastplate"]}},
+    {"id": "late", "kind": "defense", "title": "На позднюю игру", "tag": "any", "min": 1,
+     "items": {"magic": ["Immortality"], "marksman": ["Immortality"], "assassin": ["Immortality"],
+               "fighter": ["Immortality"], "tank": ["Immortality"]}},
 ]
 
 

@@ -12,4 +12,6 @@ EQUIPMENT_NAMES = [
     "Malefic Roar", "Divine Glaive", "Wind of Nature", "Winter Crown", "Immortality",
     "Queen's Wings", "Guardian Helmet", "Thunder Belt", "Tough Boots", "Warrior Boots",
     "Oracle", "Cursed Helmet", "Malefic Gun", "Corrosion Scythe",
+    "Wishing Lantern", "Demon Hunter Sword", "War Axe", "Genius Wand", "Holy Crystal", "Blood Wings",
+    "Blade of Despair", "Hunter Strike", "Ice Queen Wand", "Rose Gold Meteor",
 ]

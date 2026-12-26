@@ -24,7 +24,11 @@ data class Hero(
 )
 
 /** Правило по предметам: если у врагов есть тег [tag] (не меньше [min] героев) — советуем [items] для своей сборки. */
-data class ItemRule(val id: String, val title: String, val tag: String, val min: Int, val items: Map<String, List<String>>)
+data class ItemRule(
+    val id: String, val title: String, val tag: String, val min: Int,
+    val items: Map<String, List<String>>,
+    val kind: String = "attack",   // attack — урон, defense — защита, boots — ботинки
+)
 
 class Meta(
     val heroes: Map<String, Hero>,
@@ -67,8 +71,10 @@ class Meta(
                     val r = a.getJSONObject(i)
                     val itemsObj = r.optJSONObject("items")
                     val items = HashMap<String, List<String>>()
-                    for (k in listOf("physical", "magic", "tank")) items[k] = itemsObj?.let { strings(it, k) } ?: emptyList()
-                    rules.add(ItemRule(r.optString("id", ""), r.optString("title", ""), r.optString("tag", ""), r.optInt("min", 1), items))
+                    for (k in listOf("magic", "marksman", "assassin", "fighter", "tank", "physical"))
+                        items[k] = itemsObj?.let { strings(it, k) } ?: emptyList()
+                    rules.add(ItemRule(r.optString("id", ""), r.optString("title", ""), r.optString("tag", ""),
+                        r.optInt("min", 1), items, r.optString("kind", "defense")))
                 }
             }
             return Meta(map, root.optString("generatedAt", "?"), root.optString("source", ""), rules)

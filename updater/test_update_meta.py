@@ -95,7 +95,14 @@ class T(unittest.TestCase):
     def test_removed_item_dropped(self):
         rules = update_meta.item_rules(["Sea Halberd"])
         anti = next(r for r in rules if r["id"] == "antiheal")
-        self.assertEqual(anti["items"], {"physical": ["Sea Halberd"], "magic": [], "tank": []})
+        self.assertEqual(anti["items"]["marksman"], ["Sea Halberd"])
+        self.assertEqual(anti["items"]["magic"], [])
+
+    def test_mage_gets_damage_items(self):
+        r = {x["id"]: x for x in self.meta["itemRules"]}
+        self.assertEqual(r["vs_tanks"]["items"]["magic"], ["Wishing Lantern"])
+        self.assertEqual(r["antiheal"]["items"]["magic"], ["Glowing Wand"])
+        self.assertEqual(r["vs_tanks"]["kind"], "attack")
 
     def test_too_few(self):
         api = update_meta.Api(opener=lambda u: (200, {"data": {"records": []}}), sleep=lambda s: None)
