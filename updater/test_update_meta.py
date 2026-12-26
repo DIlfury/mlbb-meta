@@ -131,6 +131,12 @@ class T(unittest.TestCase):
         self.assertEqual(self.meta["itemNamesRu"]["Ice Queen Wand"], "Жезл снежной королевы")
         self.assertNotIn("build", self.h["fanny"])
 
+    def test_ru_fallback(self):
+        self.assertEqual(update_meta.ru_name("Sea Halberd", "Sea Halberd"), "Трезубец")
+        self.assertEqual(update_meta.ru_name("Magic Boots - Favor"), "Магические ботинки — Favor")
+        self.assertIsNone(update_meta.ru_name("War Axe", "War Axe"))
+        self.assertEqual(update_meta.ru_name("X", "Икс"), "Икс")
+
     def test_unwrap(self):
         u = "https://wsrv.nl/?url=https%3A%2F%2Fakmweb.youngjoygame.com%2Fweb%2Fa%2F100_x.png"
         self.assertEqual(update_meta.unwrap(u), "https://akmweb.youngjoygame.com/web/a/100_x.png")

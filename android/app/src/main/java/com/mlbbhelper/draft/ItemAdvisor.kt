@@ -126,7 +126,7 @@ object ItemAdvisor {
         threat?.let { sb.append("🎯 Опасный враг: ").append(meta.name(it)).append('\n') }
         sb.append('\n')
         if (core.isNotEmpty()) {
-            sb.append("📦 Основная сборка")
+            sb.append("📦 Главные предметы сборки")
             val info = listOfNotNull(
                 LANE_RU[hero!!.buildLane]?.let { "линия: $it" },
                 hero.buildWinRate.takeIf { it > 0 }?.let { String.format(java.util.Locale.US, "%.0f%% побед", it) }
@@ -156,7 +156,7 @@ object ItemAdvisor {
         if (lines.none { it.kind == "attack" } && build != "tank")
             sb.append("Особых условий нет — собирайте основную сборку на урон.\n")
         if (lines.any { core.isNotEmpty() && it.items.any { n -> n in core } })
-            sb.append("✓ — уже есть в основной сборке\n")
+            sb.append("✓ — уже есть среди главных предметов\n")
         if (build != "tank" && threat == null)
             sb.append("\nОтметьте опасного врага — подскажу один защитный предмет против него.\n")
         return sb.toString()

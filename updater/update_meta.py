@@ -201,6 +201,46 @@ ITEM_RULES = [
 ]
 
 
+# Русские названия предметов, как в игре. API для предметов русский не отдаёт, поэтому — свой
+# словарь. Только названия, найденные в русских гайдах (dtf.ru, donatov.blog, esports.ru);
+# остальные остаются на английском, чтобы не выдумывать.
+RU_NAMES = {
+    # магия
+    "Enchanted Talisman": "Зачарованный талисман", "Feather of Heaven": "Райское перо",
+    "Clock of Destiny": "Часы судьбы", "Divine Glaive": "Божественный меч", "Holy Crystal": "Священный кристалл",
+    "Concentrated Energy": "Концентрированная энергия", "Ice Queen Wand": "Жезл снежной королевы",
+    "Glowing Wand": "Пылающий жезл", "Starlium Scythe": "Старлиумовая коса", "Blood Wings": "Кровавые крылья",
+    "Genius Wand": "Палочка гения", "Flask of the Oasis": "Фляга оазиса", "Wishing Lantern": "Фонарь желаний",
+    # атака
+    "Sea Halberd": "Трезубец", "Endless Battle": "Бесконечная битва", "Malefic Gun": "Губительный пулемёт",
+    "Blade of Despair": "Клинок отчаяния", "Great Dragon Spear": "Копьё великого дракона",
+    "Windtalker": "Говорящий с ветром", "Demon Hunter Sword": "Меч охотника на демонов",
+    "Malefic Roar": "Злобный рык", "Corrosion Scythe": "Коса коррозии", "Golden Staff": "Золотой посох",
+    # защита
+    "Blade Armor": "Шипованная броня", "Antique Cuirass": "Древняя кираса",
+    "Brute Force Breastplate": "Грубая кираса силы", "Athena's Shield": "Щит Афины",
+    "Radiant Armor": "Сияющая броня", "Dominance Ice": "Господство льда", "Thunder Belt": "Штормовой пояс",
+    "Oracle": "Оракул", "Guardian Helmet": "Защитный шлем", "Cursed Helmet": "Проклятый шлем",
+    "Queen's Wings": "Крылья королевы", "Immortality": "Бессмертие", "Winter Crown": "Зимняя корона",
+    "Rose Gold Meteor": "Золотой метеор", "Wind of Nature": "Ветер природы",
+    # ботинки
+    "Warrior Boots": "Сапоги воина", "Tough Boots": "Прочные сапоги", "Magic Boots": "Магические ботинки",
+    "Arcane Boots": "Сапоги заклинателя", "Rapid Boots": "Сапоги-скороходы",
+}
+
+
+def ru_name(en, api_ru=None):
+    """Русское название: из игры (если API отдал перевод), иначе из словаря; варианты ботинок «X - Favor» тоже."""
+    if api_ru and api_ru != en:
+        return api_ru
+    if en in RU_NAMES:
+        return RU_NAMES[en]
+    base, sep, rest = en.partition(" - ")
+    if sep and base in RU_NAMES:
+        return f"{RU_NAMES[base]} — {rest}"
+    return None
+
+
 def item_rules(equipment_names):
     existing = set(equipment_names)
     rules = []
@@ -317,7 +357,11 @@ def build_meta(api, cache):
     except Exception as e:
         print(f"Список предметов не получен ({e})", file=sys.stderr)
     names = list(id2en.values()) or [i for r in ITEM_RULES for v in r["items"].values() for i in v]
-    item_names_ru = {en: id2ru[i] for i, en in id2en.items() if id2ru.get(i)}
+    item_names_ru = {}
+    for i, en in id2en.items():
+        ru = ru_name(en, id2ru.get(i))
+        if ru:
+            item_names_ru[en] = ru
 
     # 6. Основная сборка: самая популярная на основной линии героя
     if id2en:
