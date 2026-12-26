@@ -27,9 +27,21 @@ def make_list():
     return lst
 
 
+RU = {"Wishing Lantern": "Фонарь желаний", "Glowing Wand": "Пылающий жезл", "Ice Queen Wand": "Жезл снежной королевы"}
+
+
 def opener_factory():
     lst = make_list()
-    eq = {"code": 0, "data": {"records": [{"data": {"equipname": n}} for n in EQUIPMENT_NAMES]}}
+    eq = {"code": 0, "data": {"records": [{"data": {"equipid": 5000 + i, "equipname": n}}
+                                          for i, n in enumerate(EQUIPMENT_NAMES)]}}
+    eq_ru = {"code": 0, "data": {"records": [{"data": {"equipid": 5000 + i, "equipname": RU[n]}}
+                                             for i, n in enumerate(EQUIPMENT_NAMES) if n in RU]}}
+    iqw = 5000 + EQUIPMENT_NAMES.index("Ice Queen Wand")
+    gw = 5000 + EQUIPMENT_NAMES.index("Glowing Wand")
+    wl = 5000 + EQUIPMENT_NAMES.index("Wishing Lantern")
+    builds = {"code": 0, "data": {"records": [{"data": {"heroid": 4, "build": [
+        {"equipid": [iqw, gw, 999999], "build_pick_rate": 0.01, "build_win_rate": 0.5},
+        {"equipid": [wl, iqw, gw, wl], "build_pick_rate": 0.05, "build_win_rate": 0.55}]}}]}}
     empty = {"code": 0, "data": {"records": []}}
 
     def opener(url):
@@ -39,7 +51,9 @@ def opener_factory():
         if path == "/api/heroes/rank":
             return 200, FX["rank"]
         if path == "/api/academy/equipment":
-            return 200, eq
+            return 200, (eq_ru if "lang=ru" in url else eq)
+        if path.startswith("/api/academy/heroes/") and path.endswith("/builds"):
+            return 200, builds if path.split("/")[4] == "4" else empty
         parts = path.split("/")  # ['', 'api', 'heroes', id, kind?]
         hid = parts[3]
         if len(parts) == 4:
@@ -108,6 +122,14 @@ class T(unittest.TestCase):
         api = update_meta.Api(opener=lambda u: (200, {"data": {"records": []}}), sleep=lambda s: None)
         with self.assertRaises(RuntimeError):
             update_meta.build_meta(api, {})
+
+    def test_build_and_russian_names(self):
+        alice = self.h["alice"]  # линия Exp Lane → exp
+        self.assertEqual(alice["build"], ["Wishing Lantern", "Ice Queen Wand", "Glowing Wand", "Wishing Lantern"])
+        self.assertEqual(alice["buildLane"], "exp")
+        self.assertEqual(alice["buildWinRate"], 55.0)
+        self.assertEqual(self.meta["itemNamesRu"]["Ice Queen Wand"], "Жезл снежной королевы")
+        self.assertNotIn("build", self.h["fanny"])
 
     def test_unwrap(self):
         u = "https://wsrv.nl/?url=https%3A%2F%2Fakmweb.youngjoygame.com%2Fweb%2Fa%2F100_x.png"

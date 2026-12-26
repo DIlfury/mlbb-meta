@@ -21,6 +21,9 @@ data class Hero(
     val partners: List<Edge>,       // с кем хорошо сочетается
     val badPartners: List<Edge>,    // с кем плохо сочетается
     val icons: Map<String, String> = emptyMap(), // официальные иконки: square, head, half
+    val build: List<String> = emptyList(),       // популярная сборка (английские названия)
+    val buildLane: String = "",
+    val buildWinRate: Double = 0.0,
 )
 
 /** Правило по предметам: если у врагов есть тег [tag] (не меньше [min] героев) — советуем [items] для своей сборки. */
@@ -35,8 +38,11 @@ class Meta(
     val generatedAt: String,
     val source: String,
     val itemRules: List<ItemRule> = emptyList(),
+    val itemNamesRu: Map<String, String> = emptyMap(),
 ) {
     fun name(slug: String): String = heroes[slug]?.name ?: slug
+    /** Официальное русское название предмета (как в игре), если есть. */
+    fun item(en: String): String = itemNamesRu[en] ?: en
 
     companion object {
         fun parse(text: String): Meta {
@@ -63,6 +69,9 @@ class Meta(
                             o.optString(k, "").takeIf { it.startsWith("https://") }?.let { k to it }
                         }.toMap()
                     } ?: emptyMap(),
+                    build = strings(h, "build"),
+                    buildLane = h.optString("buildLane", ""),
+                    buildWinRate = h.optDouble("buildWinRate", 0.0).let { if (it.isNaN()) 0.0 else it },
                 )
             }
             val rules = ArrayList<ItemRule>()
@@ -77,7 +86,12 @@ class Meta(
                         r.optInt("min", 1), items, r.optString("kind", "defense")))
                 }
             }
-            return Meta(map, root.optString("generatedAt", "?"), root.optString("source", ""), rules)
+            val ru = HashMap<String, String>()
+            root.optJSONObject("itemNamesRu")?.let { o ->
+                val it = o.keys()
+                while (it.hasNext()) { val k = it.next(); o.optString(k, "").takeIf { v -> v.isNotBlank() }?.let { v -> ru[k] = v } }
+            }
+            return Meta(map, root.optString("generatedAt", "?"), root.optString("source", ""), rules, ru)
         }
 
         private fun strings(o: JSONObject, key: String): List<String> {

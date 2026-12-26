@@ -14,6 +14,7 @@
   partners      — с кем герой хорошо сочетается в одной команде
   badPartners   — с кем сочетается плохо
   roles, specialities, damage — для советов по предметам
+  build         — самая популярная сборка героя на его основной линии (по данным игры)
 и общий список правил по предметам (itemRules) — только предметы, которые есть в игре сейчас.
 
 Только стандартная библиотека Python 3.9+.
@@ -33,6 +34,8 @@ RANK = os.environ.get("MLBB_RANK", "mythic")        # all, epic, legend, mythic,
 DAYS = os.environ.get("MLBB_DAYS", "7")             # 1, 3, 7, 15, 30
 DELAY = float(os.environ.get("MLBB_DELAY", "1.0"))  # пауза между запросами, сек
 TOP_N = 20
+BUILD_RANK = os.environ.get("MLBB_BUILD_RANK", "mythic")
+LANES = {"Mid Lane": "mid", "Gold Lane": "gold", "Exp Lane": "exp", "Jungling": "jungle", "Roaming": "roam"}
 USER_AGENT = "MLBB-Draft-Helper/2.0 (personal draft assistant; twice-weekly snapshot; github actions)"
 CACHE_FILE = "hero_info.json"
 ATTRIBUTION = ("Data: Rone Arena (https://arena.rone.dev), unofficial community API. "
@@ -300,13 +303,45 @@ def build_meta(api, cache):
     if failed > len(heroes) * 0.2:
         raise RuntimeError(f"Не получены данные для {failed} героев, meta.json не трогаю")
 
-    # 5. Предметы, которые сейчас есть в игре
+    # 5. Предметы, которые сейчас есть в игре, и их официальные русские названия
+    id2en, id2ru = {}, {}
     try:
-        names = [((r.get("data") or {}).get("equipname") or "") for r in
-                 records(api.get("/api/academy/equipment", size=300))]
+        for r in records(api.get("/api/academy/equipment", size=300)):
+            d = r.get("data") or {}
+            if isinstance(d.get("equipid"), int) and d.get("equipname"):
+                id2en[d["equipid"]] = d["equipname"]
+        for r in records(api.get("/api/academy/equipment", size=300, lang="ru")):
+            d = r.get("data") or {}
+            if isinstance(d.get("equipid"), int) and d.get("equipname"):
+                id2ru[d["equipid"]] = d["equipname"]
     except Exception as e:
-        print(f"Список предметов не получен ({e}), правила без проверки", file=sys.stderr)
-        names = [i for r in ITEM_RULES for v in r["items"].values() for i in v]
+        print(f"Список предметов не получен ({e})", file=sys.stderr)
+    names = list(id2en.values()) or [i for r in ITEM_RULES for v in r["items"].values() for i in v]
+    item_names_ru = {en: id2ru[i] for i, en in id2en.items() if id2ru.get(i)}
+
+    # 6. Основная сборка: самая популярная на основной линии героя
+    if id2en:
+        for hid, h in heroes.items():
+            lane = next((LANES[x] for x in h["lanes"] if x in LANES), None)
+            if not lane:
+                continue
+            try:
+                best = None
+                for rank in (BUILD_RANK, "all"):
+                    for rec in records(api.get(f"/api/academy/heroes/{hid}/builds", lane=lane, rank=rank, size=5)):
+                        for b in (rec.get("data") or {}).get("build") or []:
+                            ids = [i for i in (b.get("equipid") or []) if i in id2en]
+                            if len(ids) >= 3 and (best is None or (b.get("build_pick_rate") or 0) > best[1]):
+                                best = (ids, b.get("build_pick_rate") or 0, b.get("build_win_rate"))
+                    if best:
+                        break
+                if best:
+                    h["build"] = [id2en[i] for i in best[0]]
+                    h["buildLane"] = lane
+                    if isinstance(best[2], (int, float)):
+                        h["buildWinRate"] = round(best[2] * 100, 1)
+            except Exception as e:
+                print(f"  {h['name']}: сборка не получена ({e})", file=sys.stderr)
 
     return {
         "version": 2,
@@ -318,6 +353,7 @@ def build_meta(api, cache):
         "days": DAYS,
         "heroes": sorted(heroes.values(), key=lambda h: h["slug"]),
         "itemRules": item_rules(names),
+        "itemNamesRu": item_names_ru,
     }
 
 

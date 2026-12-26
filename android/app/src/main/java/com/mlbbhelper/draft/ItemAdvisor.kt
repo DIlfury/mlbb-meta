@@ -112,31 +112,51 @@ object ItemAdvisor {
         return attack.take(4) + boots + def
     }
 
+    private val LANE_RU = mapOf("mid" to "мид", "gold" to "золото", "exp" to "опыт", "jungle" to "лес", "roam" to "роум")
+
     fun text(meta: Meta, me: String?, enemies: List<String>, threat: String?): String {
         if (meta.itemRules.isEmpty()) return "В meta.json нет правил по предметам — обновите данные."
         val build = buildType(me?.let { meta.heroes[it] })
+        val hero = me?.let { meta.heroes[it] }
+        val core = hero?.build.orEmpty()
         val sb = StringBuilder()
         sb.append("🛡 Предметы").append(me?.let { " для ${meta.name(it)}" } ?: "")
             .append(" (").append(BUILD_RU[build]).append(")\n")
         if (me == null) sb.append("Отметьте ниже, за кого играете — советы зависят от роли.\n")
         threat?.let { sb.append("🎯 Опасный враг: ").append(meta.name(it)).append('\n') }
         sb.append('\n')
+        if (core.isNotEmpty()) {
+            sb.append("📦 Основная сборка")
+            val info = listOfNotNull(
+                LANE_RU[hero!!.buildLane]?.let { "линия: $it" },
+                hero.buildWinRate.takeIf { it > 0 }?.let { String.format(java.util.Locale.US, "%.0f%% побед", it) }
+            )
+            if (info.isNotEmpty()) sb.append(" (").append(info.joinToString(", ")).append(')')
+            sb.append(":\n").append(core.distinct().joinToString(" → ") { meta.item(it) }).append("\n\n")
+        }
         val lines = advise(meta, me, enemies, threat)
         fun section(kind: String, header: String) {
             val l = lines.filter { it.kind == kind }
             if (l.isEmpty()) return
             sb.append(header).append('\n')
             l.forEach {
-                sb.append("• ").append(it.items.joinToString(" / ")).append(" — ").append(it.title)
+                val names = it.items.joinToString(" / ") { n -> meta.item(n) + if (n in core) " ✓" else "" }
+                sb.append("• ").append(names).append(" — ").append(it.title)
                 if (it.reason.isNotBlank()) sb.append(" (").append(it.reason).append(')')
                 sb.append('\n')
             }
         }
-        section("attack", if (build == "tank") "⚔ Против пика врага:" else "⚔ Урон против пика врага:")
+        section("attack", when {
+            build == "tank" -> "⚔ Против пика врага:"
+            core.isNotEmpty() -> "⚔ Под этот пик врага (замените что-то из сборки):"
+            else -> "⚔ Урон против пика врага:"
+        })
         section("boots", "👟 Ботинки:")
         section("defense", if (build == "tank") "🛡 Защита:" else "🛡 Если вас постоянно убивают:")
         if (lines.none { it.kind == "attack" } && build != "tank")
             sb.append("Особых условий нет — собирайте основную сборку на урон.\n")
+        if (lines.any { core.isNotEmpty() && it.items.any { n -> n in core } })
+            sb.append("✓ — уже есть в основной сборке\n")
         if (build != "tank" && threat == null)
             sb.append("\nОтметьте опасного врага — подскажу один защитный предмет против него.\n")
         return sb.toString()
